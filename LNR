@@ -2037,14 +2037,58 @@ do
 			Clone:PivotTo(CFrame.new())
 
 			for _, Child in next, Clone:GetChildren() do
-				if ESPBodyParts[Child.Name] and Child:IsA("BasePart") then
+				if Child:IsA("BasePart") and ESPBodyParts[Child.Name] then
 					Parts[#Parts + 1] = Child
+				elseif Child:IsA("Accessory") then
+					local Handle = Child:FindFirstChild("Handle")
+
+					if Handle and Handle:IsA("BasePart") then
+						Handle.LocalTransparencyModifier = 0
+						Parts[#Parts + 1] = Handle
+					end
 				end
 			end
 
 			if #Parts == 0 then
 				Clone:Destroy()
-				return
+
+				local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+				local Description = Humanoid and Humanoid:GetAppliedDescription()
+				local OkRig, Rig = false, nil
+
+				if Description then
+					OkRig, Rig = pcall(function()
+						return Players:CreateHumanoidModelFromDescription(Description, Enum.HumanoidRigType.R15)
+					end)
+				end
+
+				if not OkRig or not Rig then
+					return
+				end
+
+				for _, Descendant in next, Rig:GetDescendants() do
+					if Descendant:IsA("BasePart") then
+						Descendant.Anchored = true
+						Descendant.CanCollide = false
+						Descendant.CanTouch = false
+						Descendant.CanQuery = false
+						Descendant.LocalTransparencyModifier = 0
+					end
+				end
+
+				Rig:PivotTo(CFrame.new())
+				Clone = Rig
+
+				for _, Child in next, Clone:GetChildren() do
+					if Child:IsA("BasePart") and ESPBodyParts[Child.Name] then
+						Parts[#Parts + 1] = Child
+					end
+				end
+
+				if #Parts == 0 then
+					Clone:Destroy()
+					return
+				end
 			end
 
 			local MinX, MaxX = math.huge, -math.huge
@@ -2182,6 +2226,34 @@ do
 
 		local CachedCharacter
 		local CachedHumanoid
+		local AppearanceConnection
+
+		local function WatchAppearance(Character)
+			if AppearanceConnection then
+				AppearanceConnection:Disconnect()
+				AppearanceConnection = nil
+			end
+
+			if not Character then
+				return
+			end
+
+			AppearanceConnection = Character.ChildAdded:Connect(function(Child)
+				if
+					Child:IsA("Accessory")
+					or Child:IsA("Shirt")
+					or Child:IsA("Pants")
+					or Child:IsA("BodyColors")
+					or Child:IsA("CharacterMesh")
+				then
+					task.delay(0.25, function()
+						if Preview.Alive and LocalPlayer.Character == Character then
+							Rebuild(Character)
+						end
+					end)
+				end
+			end)
+		end
 
 		Library:GiveSignal(RenderStepped:Connect(function(Delta)
 			if not Preview.Alive or not Outer.Parent then
@@ -2237,6 +2309,8 @@ do
 			if Character ~= CachedCharacter then
 				CachedCharacter = Character
 				CachedHumanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+				WatchAppearance(Character)
 			end
 
 			if CachedHumanoid then
@@ -2336,6 +2410,11 @@ do
 			end
 
 			self.Alive = false
+
+			if AppearanceConnection then
+				AppearanceConnection:Disconnect()
+				AppearanceConnection = nil
+			end
 
 			if Model then
 				Model:Destroy()
@@ -3850,16 +3929,14 @@ function Library:Notify(Text, Time)
 		BackgroundColor3 = "AccentColor",
 	}, true)
 
-	pcall(NotifyOuter.TweenSize, NotifyOuter, UDim2.new(0, XSize + 8 + 4, 0, YSize), "Out", "Quad", 0.4, true)
+	NotifyOuter.Size = UDim2.new(0, XSize + 8 + 4, 0, YSize)
 
 	task.spawn(function()
-		wait(Time or 5)
+		task.wait(Time or 5)
 
-		pcall(NotifyOuter.TweenSize, NotifyOuter, UDim2.new(0, 0, 0, YSize), "Out", "Quad", 0.4, true)
-
-		wait(0.4)
-
-		NotifyOuter:Destroy()
+		if NotifyOuter.Parent then
+			NotifyOuter:Destroy()
+		end
 	end)
 end
 
@@ -4377,6 +4454,7 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = "BackgroundColor",
 			})
 
+			Library:AddBackgroundSurface(BoxOuter)
 			Library:AddBackgroundSurface(BoxInner)
 
 			local Highlight = Library:Create("Frame", {
@@ -4470,6 +4548,7 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = "BackgroundColor",
 			})
 
+			Library:AddBackgroundSurface(BoxOuter)
 			Library:AddBackgroundSurface(BoxInner)
 
 			local Highlight = Library:Create("Frame", {
@@ -4600,6 +4679,7 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = "BackgroundColor",
 			})
 
+			Library:AddBackgroundSurface(BoxOuter)
 			Library:AddBackgroundSurface(BoxInner)
 
 			local Highlight = Library:Create("Frame", {
