@@ -511,9 +511,17 @@ do
 			Parent = ScreenGui,
 		})
 
-		DisplayFrame:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+		local function UpdatePickerPosition()
 			PickerFrameOuter.Position =
 				UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18)
+		end
+
+		DisplayFrame:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			if not PickerFrameOuter.Visible then
+				return
+			end
+
+			UpdatePickerPosition()
 		end)
 
 		local PickerFrameInner = Library:Create("Frame", {
@@ -924,6 +932,7 @@ do
 				end
 			end
 
+			UpdatePickerPosition()
 			PickerFrameOuter.Visible = true
 			Library.OpenedFrames[PickerFrameOuter] = true
 		end
@@ -1121,11 +1130,19 @@ do
 			Parent = ScreenGui,
 		})
 
-		ToggleLabel:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+		local function UpdateModeSelectPosition()
 			ModeSelectOuter.Position = UDim2.fromOffset(
 				ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4,
 				ToggleLabel.AbsolutePosition.Y + 1
 			)
+		end
+
+		ToggleLabel:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			if not ModeSelectOuter.Visible then
+				return
+			end
+
+			UpdateModeSelectPosition()
 		end)
 
 		local ModeSelectInner = Library:Create("Frame", {
@@ -1364,6 +1381,7 @@ do
 					Event:Disconnect()
 				end)
 			elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame() then
+				UpdateModeSelectPosition()
 				ModeSelectOuter.Visible = true
 			end
 		end)
@@ -2162,32 +2180,37 @@ do
 			HealthFill.Size = UDim2.new(1, 0, HealthDisplay, 0)
 		end
 
+		local CachedCharacter
+		local CachedHumanoid
+
 		Library:GiveSignal(RenderStepped:Connect(function(Delta)
 			if not Preview.Alive or not Outer.Parent then
 				return
 			end
 
+			Elapsed = Elapsed + Delta
+
+			if Elapsed < 1 / 30 then
+				return
+			end
+
+			local Step = Elapsed
+			Elapsed = 0
+
 			local Current = Outer
-			local Shown = true
 
 			while Current and Current ~= ScreenGui do
 				if Current:IsA("GuiObject") and not Current.Visible then
-					Shown = false
-					break
+					return
 				end
 
 				Current = Current.Parent
 			end
 
-			if not Shown then
-				return
-			end
-
-			Clock = Clock + Delta
-			Elapsed = Elapsed + Delta
+			Clock = Clock + Step
 
 			if Model then
-				Rotation = (Rotation + 32 * Delta) % 360
+				Rotation = (Rotation + 32 * Step) % 360
 
 				Model:PivotTo(
 					CFrame.new(ModelCenter)
@@ -2210,20 +2233,21 @@ do
 			end
 
 			local Character = LocalPlayer.Character
-			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
 
-			if Humanoid then
-				Health = math.clamp(Humanoid.Health / math.max(1, Humanoid.MaxHealth), 0, 1)
+			if Character ~= CachedCharacter then
+				CachedCharacter = Character
+				CachedHumanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+			end
+
+			if CachedHumanoid then
+				Health = math.clamp(CachedHumanoid.Health / math.max(1, CachedHumanoid.MaxHealth), 0, 1)
 			else
 				Health = 1
 			end
 
-			HealthDisplay = HealthDisplay + (Health - HealthDisplay) * math.min(1, Delta * 6)
+			HealthDisplay = HealthDisplay + (Health - HealthDisplay) * math.min(1, Step * 6)
 
-			if Elapsed >= 1 / 60 then
-				Elapsed = 0
-				Render()
-			end
+			Render()
 		end))
 
 		Library:GiveSignal(LocalPlayer.CharacterAdded:Connect(function(Character)
@@ -3138,7 +3162,13 @@ do
 		RecalculateListPosition()
 		RecalculateListSize()
 
-		DropdownOuter:GetPropertyChangedSignal("AbsolutePosition"):Connect(RecalculateListPosition)
+		DropdownOuter:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
+			if not ListOuter.Visible then
+				return
+			end
+
+			RecalculateListPosition()
+		end)
 
 		local ListInner = Library:Create("Frame", {
 			BackgroundColor3 = Library.MainColor,
@@ -3352,6 +3382,7 @@ do
 		end
 
 		function Dropdown:OpenDropdown()
+			RecalculateListPosition()
 			ListOuter.Visible = true
 			Library.OpenedFrames[ListOuter] = true
 			DropdownArrow.Rotation = 180
@@ -4158,6 +4189,7 @@ function Library:CreateWindow(...)
 	local TabContainer = Library:Create("Frame", {
 		BackgroundColor3 = Library.MainColor,
 		BorderColor3 = Library.OutlineColor,
+		ClipsDescendants = true,
 		Position = UDim2.new(0, 0, 0, 21),
 		Size = UDim2.new(1, 0, 1, -21),
 		ZIndex = 2,
@@ -4186,18 +4218,10 @@ function Library:CreateWindow(...)
 		local TabButton = Library:Create("Frame", {
 			BackgroundColor3 = Library.BackgroundColor,
 			BorderColor3 = Library.OutlineColor,
+			BorderSizePixel = 0,
 			Size = UDim2.new(0, 0, 1, 0),
 			ZIndex = 1,
 			Parent = TabArea,
-		})
-
-		local Gradient = Library:Create("UIGradient", {
-			Rotation = -90,
-			Parent = TabButton,
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(185, 185, 185)),
-			}),
 		})
 
 		Library:AddToRegistry(TabButton, {
@@ -4219,25 +4243,10 @@ function Library:CreateWindow(...)
 			Size = UDim2.new(1, 0, 0, 1),
 			ZIndex = 2,
 			Parent = TabButton,
-			Visible = false
 		})
 
 		Library:AddToRegistry(ColorLine, {
 			BackgroundColor3 = "AccentColor",
-		})
-
-		local Blocker = Library:Create("Frame", {
-			BackgroundColor3 = Library.MainColor,
-			BorderSizePixel = 0,
-			Position = UDim2.new(0, 0, 1, 0),
-			Size = UDim2.new(1, 0, 0, 1),
-			BackgroundTransparency = 1,
-			ZIndex = 3,
-			Parent = TabButton,
-		})
-
-		Library:AddToRegistry(Blocker, {
-			BackgroundColor3 = "MainColor",
 		})
 
 		local TabFrame = Library:Create("Frame", {
@@ -4263,11 +4272,13 @@ function Library:CreateWindow(...)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Position = UDim2.new(0, 8 - 1, 0, 8 - 1),
-			Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2),
+			Size = UDim2.new(0.5, -12 + 2, 1, -16 + 2),
 			CanvasSize = UDim2.new(0, 0, 0, 0),
 			BottomImage = "",
 			TopImage = "",
 			ScrollBarThickness = 0,
+			ElasticBehavior = Enum.ElasticBehavior.Never,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 2,
 			Parent = TabFrame,
 		})
@@ -4276,11 +4287,13 @@ function Library:CreateWindow(...)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Position = UDim2.new(0.5, 4 + 1, 0, 8 - 1),
-			Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2),
+			Size = UDim2.new(0.5, -12 + 2, 1, -16 + 2),
 			CanvasSize = UDim2.new(0, 0, 0, 0),
 			BottomImage = "",
 			TopImage = "",
 			ScrollBarThickness = 0,
+			ElasticBehavior = Enum.ElasticBehavior.Never,
+			ScrollingDirection = Enum.ScrollingDirection.Y,
 			ZIndex = 2,
 			Parent = TabFrame,
 		})
@@ -4308,22 +4321,22 @@ function Library:CreateWindow(...)
 		end
 
 		function Tab:ShowTab()
-			for _, Tab in next, Window.Tabs do
-				Tab:HideTab()
+			for _, OtherTab in next, Window.Tabs do
+				OtherTab:HideTab()
 			end
 
-			Blocker.BackgroundTransparency = 0
 			TabButton.BackgroundColor3 = Library.MainColor
-			ColorLine.Visible = true
+			TabButton.ZIndex = 3
+			TabButton.Size = UDim2.new(0, 0, 1, 1)
 			Library.RegistryMap[TabButton].Properties.BackgroundColor3 = "MainColor"
 
 			TabFrame.Visible = true
 		end
 
 		function Tab:HideTab()
-			Blocker.BackgroundTransparency = 1
 			TabButton.BackgroundColor3 = Library.BackgroundColor
-			ColorLine.Visible = false
+			TabButton.ZIndex = 1
+			TabButton.Size = UDim2.new(0, 0, 1, 0)
 			Library.RegistryMap[TabButton].Properties.BackgroundColor3 = "BackgroundColor"
 			TabFrame.Visible = false
 		end
@@ -4822,9 +4835,9 @@ function Library:CreateWindow(...)
 				CursorOutline.Visible = true
 				CursorOutline.ZIndex = 9e8
 
-				while Toggled and ScreenGui.Parent do
-					InputService.MouseIconEnabled = false
+				InputService.MouseIconEnabled = false
 
+				while Toggled and ScreenGui.Parent do
 					local mPos = InputService:GetMouseLocation()
 
 					Cursor.Color = Library.AccentColor
