@@ -25,7 +25,6 @@ local CoreGui = game:GetService("CoreGui")
 local Teams = game:GetService("Teams")
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local TweenService = game:GetService("TweenService")
 local RenderStepped = RunService.RenderStepped
 local LocalPlayer = Players.LocalPlayer
 local Mouse = LocalPlayer:GetMouse()
@@ -67,6 +66,7 @@ local Library = {
 
 	OpenedFrames = {},
 	DependencyBoxes = {},
+	BackgroundSurfaces = {},
 
 	Signals = {},
 	ScreenGui = ScreenGui,
@@ -1733,6 +1733,681 @@ do
 		Groupbox:Resize()
 	end
 
+	local ESPBodyParts = {
+		Head = true,
+		Torso = true,
+		UpperTorso = true,
+		LowerTorso = true,
+		HumanoidRootPart = true,
+		["Left Arm"] = true,
+		["Right Arm"] = true,
+		["Left Leg"] = true,
+		["Right Leg"] = true,
+		LeftUpperArm = true,
+		LeftLowerArm = true,
+		LeftHand = true,
+		RightUpperArm = true,
+		RightLowerArm = true,
+		RightHand = true,
+		LeftUpperLeg = true,
+		LeftLowerLeg = true,
+		LeftFoot = true,
+		RightUpperLeg = true,
+		RightLowerLeg = true,
+		RightFoot = true,
+	}
+
+	-- The preview renders through its own camera inside a ViewportFrame, so
+	-- WorldToViewportPoint (which always projects through workspace.CurrentCamera)
+	-- cannot be used here: the plain focal formula is the one that matches what
+	-- the viewport actually draws.
+	local function ESPProjectBounds(Camera, Parts, ViewSize)
+		local Inverse = Camera.CFrame:Inverse()
+		local CenterX = ViewSize.X / 2
+		local CenterY = ViewSize.Y / 2
+		local Focal = ViewSize.Y / (2 * math.tan(math.rad(Camera.FieldOfView) / 2))
+		local Left, Top, Right, Bottom = 0, 0, 0, 0
+		local Found = false
+
+		for _, Part in next, Parts do
+			if Part.Parent then
+				local Relative = Inverse * Part.CFrame
+				local Half = Part.Size * 0.5
+
+				for X = -1, 1, 2 do
+					for Y = -1, 1, 2 do
+						for Z = -1, 1, 2 do
+							local Point = Relative * Vector3.new(X * Half.X, Y * Half.Y, Z * Half.Z)
+							local Depth = -Point.Z
+
+							if Depth > 0.05 then
+								local ScreenX = CenterX + (Point.X / Depth) * Focal
+								local ScreenY = CenterY - (Point.Y / Depth) * Focal
+
+								if Found then
+									Left = math.min(Left, ScreenX)
+									Right = math.max(Right, ScreenX)
+									Top = math.min(Top, ScreenY)
+									Bottom = math.max(Bottom, ScreenY)
+								else
+									Found = true
+									Left, Right = ScreenX, ScreenX
+									Top, Bottom = ScreenY, ScreenY
+								end
+							end
+						end
+					end
+				end
+			end
+		end
+
+		if not Found then
+			return nil
+		end
+
+		return Left, Top, Right, Bottom
+	end
+
+	-- In-menu ESP preview: the local avatar is cloned into a viewport and the
+	-- shared box / health / flag / info layout is drawn on top of it, so the
+	-- visual options can be checked without joining a second account.
+	function Funcs:AddESPPreview(Info)
+		Info = Info or {}
+
+		local Groupbox = self
+		local Container = Groupbox.Container
+		local Height = math.max(110, tonumber(Info.Height) or 250)
+
+		local Preview = {
+			Type = "ESPPreview",
+			Height = Height,
+			Weapon = tostring(Info.Weapon or "weapon"),
+			Distance = tonumber(Info.Distance) or 14,
+			Flags = Info.Flags or { "idle", "walking", "jumping" },
+			Zoom = 1,
+			Alive = true,
+		}
+
+		local Outer = Library:Create("Frame", {
+			BackgroundColor3 = Library.BackgroundColor,
+			BorderColor3 = Library.OutlineColor,
+			BorderMode = Enum.BorderMode.Inset,
+			ClipsDescendants = true,
+			Size = UDim2.new(1, -4, 0, Height),
+			ZIndex = 5,
+			Parent = Container,
+		})
+
+		Library:AddToRegistry(Outer, {
+			BackgroundColor3 = "BackgroundColor",
+			BorderColor3 = "OutlineColor",
+		})
+
+		local Viewport = Library:Create("ViewportFrame", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.new(0, 1, 0, 1),
+			Size = UDim2.new(1, -2, 1, -2),
+			Ambient = Color3.fromRGB(180, 180, 190),
+			LightColor = Color3.fromRGB(255, 255, 255),
+			LightDirection = Vector3.new(-1, -1, -1),
+			ZIndex = 6,
+			Parent = Outer,
+		})
+
+		local World = Library:Create("WorldModel", {
+			Parent = Viewport,
+		})
+
+		local Camera = Library:Create("Camera", {
+			Name = "PreviewCamera",
+			FieldOfView = 35,
+			Parent = Viewport,
+		})
+
+		Viewport.CurrentCamera = Camera
+
+		local Overlay = Library:Create("Frame", {
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, 0, 1, 0),
+			ZIndex = 8,
+			Parent = Outer,
+		})
+
+		local BoxTop = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(0, 1),
+			ZIndex = 9,
+			Parent = Overlay,
+		})
+
+		local BoxBottom = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(0, 1),
+			ZIndex = 9,
+			Parent = Overlay,
+		})
+
+		local BoxLeft = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(1, 0),
+			ZIndex = 9,
+			Parent = Overlay,
+		})
+
+		local BoxRight = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(255, 255, 255),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(1, 0),
+			ZIndex = 9,
+			Parent = Overlay,
+		})
+
+		local NameLabel = Library:CreateLabel({
+			Size = UDim2.fromOffset(0, 13),
+			TextSize = 12,
+			ZIndex = 10,
+			Parent = Overlay,
+		})
+
+		local FlagLabel = Library:CreateLabel({
+			Size = UDim2.fromOffset(0, 13),
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 10,
+			Parent = Overlay,
+		})
+
+		local WeaponLabel = Library:CreateLabel({
+			Size = UDim2.fromOffset(0, 13),
+			TextSize = 12,
+			Text = Preview.Weapon,
+			ZIndex = 10,
+			Parent = Overlay,
+		})
+
+		local DistanceLabel = Library:CreateLabel({
+			Size = UDim2.fromOffset(0, 13),
+			TextSize = 12,
+			Text = "",
+			ZIndex = 10,
+			Parent = Overlay,
+		})
+
+		local HealthOutline = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(10, 10, 10),
+			BorderSizePixel = 0,
+			Size = UDim2.fromOffset(5, 0),
+			ZIndex = 9,
+			Parent = Overlay,
+		})
+
+		local HealthBackground = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(48, 48, 48),
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(1, 1),
+			Size = UDim2.new(1, -2, 1, -2),
+			ZIndex = 10,
+			Parent = HealthOutline,
+		})
+
+		local HealthFill = Library:Create("Frame", {
+			BackgroundColor3 = Color3.fromRGB(90, 220, 100),
+			BorderSizePixel = 0,
+			AnchorPoint = Vector2.new(0, 1),
+			Position = UDim2.new(0, 0, 1, 0),
+			Size = UDim2.new(1, 0, 1, 0),
+			ZIndex = 11,
+			Parent = HealthBackground,
+		})
+
+		local Model
+		local Parts = {}
+		local ModelCenter = Vector3.new(0, 0, 0)
+		local BaseDistance = 12
+		local Rotation = 0
+		local Elapsed = 0
+		local Clock = 0
+		local Health = 1
+		local HealthDisplay = 1
+
+		local function Rebuild(Character)
+			if Model then
+				Model:Destroy()
+				Model = nil
+			end
+
+			table.clear(Parts)
+
+			if not Character or not Character.Parent then
+				return
+			end
+
+			local WasArchivable = Character.Archivable
+			Character.Archivable = true
+
+			local Ok, Clone = pcall(function()
+				return Character:Clone()
+			end)
+
+			Character.Archivable = WasArchivable
+
+			if not Ok or not Clone then
+				return
+			end
+
+			for _, Descendant in next, Clone:GetDescendants() do
+				if Descendant:IsA("Script") or Descendant:IsA("LocalScript") or Descendant:IsA("Tool") then
+					Descendant:Destroy()
+				elseif Descendant:IsA("BasePart") then
+					Descendant.Anchored = true
+					Descendant.CanCollide = false
+					Descendant.CanTouch = false
+					Descendant.CanQuery = false
+					Descendant.LocalTransparencyModifier = 0
+				elseif Descendant:IsA("Humanoid") then
+					Descendant.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+				elseif Descendant:IsA("BillboardGui") or Descendant:IsA("SurfaceGui") then
+					Descendant:Destroy()
+				end
+			end
+
+			Clone:PivotTo(CFrame.new())
+
+			for _, Child in next, Clone:GetChildren() do
+				if ESPBodyParts[Child.Name] and Child:IsA("BasePart") then
+					Parts[#Parts + 1] = Child
+				end
+			end
+
+			if #Parts == 0 then
+				Clone:Destroy()
+				return
+			end
+
+			local MinX, MaxX = math.huge, -math.huge
+			local MinY, MaxY = math.huge, -math.huge
+			local MinZ, MaxZ = math.huge, -math.huge
+			local Pivot = Clone:GetPivot()
+
+			for _, Part in next, Parts do
+				local Relative = Pivot:ToObjectSpace(Part.CFrame)
+				local Half = Part.Size * 0.5
+
+				local ExtentX = math.abs(Relative.RightVector.X) * Half.X
+					+ math.abs(Relative.UpVector.X) * Half.Y
+					+ math.abs(Relative.LookVector.X) * Half.Z
+
+				local ExtentY = math.abs(Relative.RightVector.Y) * Half.X
+					+ math.abs(Relative.UpVector.Y) * Half.Y
+					+ math.abs(Relative.LookVector.Y) * Half.Z
+
+				local ExtentZ = math.abs(Relative.RightVector.Z) * Half.X
+					+ math.abs(Relative.UpVector.Z) * Half.Y
+					+ math.abs(Relative.LookVector.Z) * Half.Z
+
+				MinX = math.min(MinX, Relative.Position.X - ExtentX)
+				MaxX = math.max(MaxX, Relative.Position.X + ExtentX)
+				MinY = math.min(MinY, Relative.Position.Y - ExtentY)
+				MaxY = math.max(MaxY, Relative.Position.Y + ExtentY)
+				MinZ = math.min(MinZ, Relative.Position.Z - ExtentZ)
+				MaxZ = math.max(MaxZ, Relative.Position.Z + ExtentZ)
+			end
+
+			local ModelHeight = math.max(1, MaxY - MinY)
+			local MaxWidth = 0
+
+			for _, Part in next, Parts do
+				MaxWidth = math.max(MaxWidth, Part.Size.X, Part.Size.Z)
+			end
+
+			ModelCenter = Vector3.new((MinX + MaxX) / 2, (MinY + MaxY) / 2, (MinZ + MaxZ) / 2)
+			BaseDistance = math.max(7, ModelHeight * 2.2, MaxWidth * 3)
+
+			Clone.Name = "PreviewAvatar"
+			Clone.Parent = World
+			Model = Clone
+			Rotation = 0
+		end
+
+		local function Hide()
+			BoxTop.Visible = false
+			BoxBottom.Visible = false
+			BoxLeft.Visible = false
+			BoxRight.Visible = false
+			NameLabel.Visible = false
+			FlagLabel.Visible = false
+			WeaponLabel.Visible = false
+			DistanceLabel.Visible = false
+			HealthOutline.Visible = false
+		end
+
+		local function Render()
+			if not Model then
+				Hide()
+				return
+			end
+
+			local ViewSize = Viewport.AbsoluteSize
+
+			if ViewSize.X <= 0 or ViewSize.Y <= 0 then
+				Hide()
+				return
+			end
+
+			local Left, Top, Right, Bottom = ESPProjectBounds(Camera, Parts, ViewSize)
+
+			if not Left then
+				Hide()
+				return
+			end
+
+			local Width = Right - Left
+			local BoxHeight = Bottom - Top
+
+			if Width < 4 or BoxHeight < 4 then
+				Hide()
+				return
+			end
+
+			local TextHeight = 13
+
+			BoxTop.Visible = true
+			BoxTop.Position = UDim2.fromOffset(Left, Top)
+			BoxTop.Size = UDim2.fromOffset(Width, 1)
+
+			BoxBottom.Visible = true
+			BoxBottom.Position = UDim2.fromOffset(Left, Top + BoxHeight - 1)
+			BoxBottom.Size = UDim2.fromOffset(Width, 1)
+
+			BoxLeft.Visible = true
+			BoxLeft.Position = UDim2.fromOffset(Left, Top)
+			BoxLeft.Size = UDim2.fromOffset(1, BoxHeight)
+
+			BoxRight.Visible = true
+			BoxRight.Position = UDim2.fromOffset(Right - 1, Top)
+			BoxRight.Size = UDim2.fromOffset(1, BoxHeight)
+
+			NameLabel.Visible = true
+			NameLabel.Position = UDim2.fromOffset(Left - 60, Top - TextHeight - 2)
+			NameLabel.Size = UDim2.fromOffset(Width + 120, TextHeight)
+			NameLabel.Text = Preview.Name or LocalPlayer.DisplayName
+
+			if NameLabel.Text == "" then
+				NameLabel.Text = LocalPlayer.Name
+			end
+
+			FlagLabel.Visible = true
+			FlagLabel.Position = UDim2.fromOffset(Right + 5, Top - 1)
+			FlagLabel.Size = UDim2.fromOffset(90, TextHeight)
+			FlagLabel.Text = Preview.FlagText or ""
+
+			WeaponLabel.Visible = true
+			WeaponLabel.Position = UDim2.fromOffset(Left - 60, Bottom + 2)
+			WeaponLabel.Size = UDim2.fromOffset(Width + 120, TextHeight)
+			WeaponLabel.Text = Preview.Weapon
+
+			DistanceLabel.Visible = true
+			DistanceLabel.Position = UDim2.fromOffset(Left - 60, Bottom + 2 + TextHeight)
+			DistanceLabel.Size = UDim2.fromOffset(Width + 120, TextHeight)
+			DistanceLabel.Text = string.format("%d studs", math.floor(Preview.Distance + 0.5))
+
+			HealthOutline.Visible = true
+			HealthOutline.Position = UDim2.fromOffset(Left - 7, Top)
+			HealthOutline.Size = UDim2.fromOffset(5, BoxHeight)
+			HealthFill.Size = UDim2.new(1, 0, HealthDisplay, 0)
+		end
+
+		Library:GiveSignal(RenderStepped:Connect(function(Delta)
+			if not Preview.Alive or not Outer.Parent then
+				return
+			end
+
+			local Current = Outer
+			local Shown = true
+
+			while Current and Current ~= ScreenGui do
+				if Current:IsA("GuiObject") and not Current.Visible then
+					Shown = false
+					break
+				end
+
+				Current = Current.Parent
+			end
+
+			if not Shown then
+				return
+			end
+
+			Clock = Clock + Delta
+			Elapsed = Elapsed + Delta
+
+			if Model then
+				Rotation = (Rotation + 32 * Delta) % 360
+
+				Model:PivotTo(
+					CFrame.new(ModelCenter)
+						* CFrame.Angles(0, math.rad(Rotation), 0)
+						* CFrame.new(-ModelCenter)
+				)
+
+				local Distance = BaseDistance / math.max(0.2, Preview.Zoom) * 1.3
+
+				Camera.CFrame = CFrame.lookAt(
+					ModelCenter + Vector3.new(Distance * 0.3, 0, Distance),
+					ModelCenter
+				)
+			end
+
+			local Flags = Preview.Flags
+
+			if type(Flags) == "table" and #Flags > 0 then
+				Preview.FlagText = Flags[math.floor(Clock / 2.5) % #Flags + 1]
+			end
+
+			local Character = LocalPlayer.Character
+			local Humanoid = Character and Character:FindFirstChildOfClass("Humanoid")
+
+			if Humanoid then
+				Health = math.clamp(Humanoid.Health / math.max(1, Humanoid.MaxHealth), 0, 1)
+			else
+				Health = 1
+			end
+
+			HealthDisplay = HealthDisplay + (Health - HealthDisplay) * math.min(1, Delta * 6)
+
+			if Elapsed >= 1 / 60 then
+				Elapsed = 0
+				Render()
+			end
+		end))
+
+		Library:GiveSignal(LocalPlayer.CharacterAdded:Connect(function(Character)
+			task.spawn(function()
+				Character:WaitForChild("Humanoid", 10)
+				Character:WaitForChild("Head", 10)
+
+				if Preview.Alive and LocalPlayer.Character == Character then
+					Rebuild(Character)
+				end
+			end)
+		end))
+
+		Library:GiveSignal(LocalPlayer.CharacterRemoving:Connect(function()
+			if Model then
+				Model:Destroy()
+				Model = nil
+			end
+
+			table.clear(Parts)
+		end))
+
+		local Scroller = Outer
+
+		while Scroller and not Scroller:IsA("ScrollingFrame") do
+			Scroller = Scroller.Parent
+		end
+
+		local Hovering = false
+
+		Outer.MouseEnter:Connect(function()
+			Hovering = true
+
+			if Scroller then
+				Scroller.ScrollingEnabled = false
+			end
+		end)
+
+		Outer.MouseLeave:Connect(function()
+			Hovering = false
+
+			if Scroller then
+				Scroller.ScrollingEnabled = true
+			end
+		end)
+
+		Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+			if not Hovering or not Preview.Alive then
+				return
+			end
+
+			if Input.UserInputType ~= Enum.UserInputType.MouseWheel then
+				return
+			end
+
+			Preview:SetZoom(Preview.Zoom - Input.Position.Z * 0.12)
+		end))
+
+		function Preview:SetZoom(Value)
+			self.Zoom = math.clamp(tonumber(Value) or 1, 0.55, 2.5)
+		end
+
+		function Preview:SetWeapon(Value)
+			self.Weapon = tostring(Value or "weapon")
+		end
+
+		function Preview:SetDistance(Value)
+			self.Distance = tonumber(Value) or 0
+		end
+
+		function Preview:SetFlags(Value)
+			self.Flags = type(Value) == "table" and Value or {}
+		end
+
+		function Preview:SetName(Value)
+			self.Name = Value
+		end
+
+		function Preview:Refresh()
+			Rebuild(LocalPlayer.Character)
+		end
+
+		function Preview:Destroy()
+			if not self.Alive then
+				return
+			end
+
+			self.Alive = false
+
+			if Model then
+				Model:Destroy()
+				Model = nil
+			end
+
+			if Outer.Parent then
+				Outer:Destroy()
+			end
+		end
+
+		Preview.Frame = Outer
+		Preview.Viewport = Viewport
+		Preview.Overlay = Overlay
+
+		Rebuild(LocalPlayer.Character)
+
+		Groupbox:AddBlank(Info.BlankSize or 5)
+		Groupbox:Resize()
+
+		return Preview
+	end
+
+	-- URL box + visibility slider that drive the window background image.
+	function Funcs:AddBackgroundImage(Idx, Info)
+		Info = Info or {}
+
+		local Groupbox = self
+		local State = {
+			URL = type(Info.Default) == "string" and Info.Default or "",
+			Transparency = math.clamp(tonumber(Info.Transparency) or 0.35, 0, 0.95),
+		}
+
+		local Picker = {
+			Type = "BackgroundImage",
+			Value = State.URL,
+		}
+
+		Picker.Input = Groupbox:AddInput(Idx, {
+			Text = Info.Text or "Background image",
+			Default = State.URL,
+			Placeholder = Info.Placeholder or "https://example.com/image.png",
+			Finished = true,
+			Tooltip = Info.Tooltip,
+			Callback = function(Value)
+				State.URL = Value
+				Picker.Value = Value
+
+				local Ok, Err = Library:SetBackgroundImage(Value, State.Transparency)
+
+				if not Ok and Value ~= "" and Err and Library.NotificationArea then
+					Library:Notify("Background: " .. tostring(Err), 2)
+				end
+			end,
+		})
+
+		Picker.Opacity = Groupbox:AddSlider(Idx .. "_visibility", {
+			Text = Info.SliderText or "Background visibility",
+			Default = math.clamp(math.floor((1 - State.Transparency) * 100 + 0.5), 5, 100),
+			Min = 0,
+			Max = 100,
+			Rounding = 0,
+			Callback = function(Value)
+				State.Transparency = 1 - (Value / 100)
+
+				if State.URL ~= "" then
+					Library:SetBackgroundImage(State.URL, State.Transparency)
+				end
+			end,
+		})
+
+		function Picker:Apply(URL, Transparency)
+			State.URL = type(URL) == "string" and URL or State.URL
+
+			if Transparency ~= nil then
+				State.Transparency = math.clamp(tonumber(Transparency) or State.Transparency, 0, 1)
+			end
+
+			self.Value = State.URL
+
+			return Library:SetBackgroundImage(State.URL, State.Transparency)
+		end
+
+		function Picker:Clear()
+			return self:Apply("")
+		end
+
+		if State.URL ~= "" then
+			task.defer(function()
+				Library:SetBackgroundImage(State.URL, State.Transparency)
+			end)
+		end
+
+		return Picker
+	end
+
 	function Funcs:AddInput(Idx, Info)
 		assert(Info.Text, "AddInput: Missing `Text` string.")
 
@@ -2891,8 +3566,9 @@ do
 	})
 
 	local WatermarkOuter = Library:Create("Frame", {
+		AnchorPoint = Vector2.new(0.5, 0),
 		BorderColor3 = Color3.new(0, 0, 0),
-		Position = UDim2.new(0, 250, 0, -30),
+		Position = UDim2.new(0.5, 0, 0, 8),
 		Size = UDim2.new(0, 230, 0, 20),
 		ZIndex = 200,
 		Visible = false,
@@ -3051,15 +3727,18 @@ do
 end
 
 function Library:SetWatermarkVisibility(Bool)
-	Library.Watermark.Visible = Bool
+	Library.Watermark.Visible = Bool == true
 end
 
-function Library:SetWatermark(Text)
+function Library:SetWatermark(Text, Visible)
 	local X, Y = Library:GetTextBounds(Text, Library.FontFace, 12)
-	Library.Watermark.Size = UDim2.new(0, X + 15, 0, (Y * 1.5) + 3)
-	Library:SetWatermarkVisibility(true)
 
+	Library.Watermark.Size = UDim2.new(0, X + 15, 0, (Y * 1.5) + 3)
 	Library.WatermarkText.Text = Text
+
+	if Visible ~= nil then
+		Library:SetWatermarkVisibility(Visible == true)
+	end
 end
 
 function Library:Notify(Text, Time)
@@ -3153,6 +3832,158 @@ function Library:Notify(Text, Time)
 	end)
 end
 
+local function HashText(Text)
+	local Hash = 5381
+
+	for Index = 1, #Text do
+		Hash = (Hash * 33 + Text:byte(Index)) % 4294967296
+	end
+
+	return string.format("%08x", Hash)
+end
+
+-- URL -> ImageLabel asset. Downloading once and registering the file is the
+-- only path that works for a plain http link; anything else falls back to the
+-- raw value so rbxassetid / rbxasset links keep working untouched.
+local function ResolveBackgroundAsset(Value)
+	if type(Value) ~= "string" or Value == "" then
+		return ""
+	end
+
+	if Value:match("^%d+$") then
+		return "rbxassetid://" .. Value
+	end
+
+	if Value:match("^rbxassetid://%d+$") or Value:match("^rbxasset://") or Value:match("^rbxthumb://") then
+		return Value
+	end
+
+	if not Value:match("^https?://") then
+		return ""
+	end
+
+	if type(writefile) ~= "function" or type(getcustomasset) ~= "function" then
+		return Value
+	end
+
+	local Ok, Body = pcall(function()
+		return game:HttpGet(Value)
+	end)
+
+	if not Ok or type(Body) ~= "string" or #Body < 64 then
+		return Value
+	end
+
+	local First, Second, Third, Fourth = Body:byte(1), Body:byte(2), Body:byte(3), Body:byte(4)
+	local Extension
+
+	if First == 137 and Second == 80 and Third == 78 and Fourth == 71 then
+		Extension = ".png"
+	elseif First == 255 and Second == 216 and Third == 255 then
+		Extension = ".jpg"
+	elseif Body:sub(1, 4) == "RIFF" and Body:sub(9, 12) == "WEBP" then
+		Extension = ".webp"
+	elseif Body:sub(1, 6) == "GIF87a" or Body:sub(1, 6) == "GIF89a" then
+		Extension = ".gif"
+	end
+
+	if not Extension then
+		return Value
+	end
+
+	local Path = "MenuBackground_" .. HashText(Value) .. Extension
+	local Wrote = pcall(writefile, Path, Body)
+
+	if not Wrote then
+		return Value
+	end
+
+	local Registered, Asset = pcall(getcustomasset, Path)
+
+	if Registered and type(Asset) == "string" then
+		return Asset
+	end
+
+	return Value
+end
+
+-- Panels that turn glassy while a background image is set. Everything that
+-- sits on the image is registered here so clearing the image restores the
+-- flat colours exactly as they were.
+function Library:AddBackgroundSurface(Instance)
+	if not Instance then
+		return
+	end
+
+	Library.BackgroundSurfaces = Library.BackgroundSurfaces or {}
+	Library.BackgroundSurfaces[#Library.BackgroundSurfaces + 1] = Instance
+	Instance.BackgroundTransparency = Library.BackgroundFade or 0
+end
+
+function Library:SetBackgroundFade(Fade)
+	Fade = math.clamp(tonumber(Fade) or 0, 0, 1)
+	Library.BackgroundFade = Fade
+
+	local Surfaces = Library.BackgroundSurfaces or {}
+
+	for Index = #Surfaces, 1, -1 do
+		local Surface = Surfaces[Index]
+
+		if Surface and Surface.Parent then
+			Surface.BackgroundTransparency = Fade
+		else
+			table.remove(Surfaces, Index)
+		end
+	end
+end
+
+function Library:SetBackgroundImage(Value, Transparency)
+	Library.BackgroundTransparency = math.clamp(
+		tonumber(Transparency) or Library.BackgroundTransparency or 0.35,
+		0,
+		1
+	)
+
+	local Image = Library.BackgroundImage
+
+	if not Image or not Image.Parent then
+		Library.BackgroundValue = Value
+
+		return false, "window not created"
+	end
+
+	if Value == nil or Value == "" then
+		Library.BackgroundValue = nil
+		Image.Image = ""
+		Image.ImageTransparency = 1
+		Library:SetBackgroundFade(0)
+
+		if Library.BackgroundShade then
+			Library.BackgroundShade.BackgroundTransparency = 1
+		end
+
+		return true
+	end
+
+	local Asset = ResolveBackgroundAsset(Value)
+
+	if Asset == "" then
+		return false, "image could not be loaded"
+	end
+
+	Library.BackgroundValue = Value
+	Image.Image = Asset
+	Image.ImageTransparency = Library.BackgroundTransparency
+
+	if Library.BackgroundShade then
+		Library.BackgroundShade.BackgroundTransparency = 0.55
+	end
+
+	Library:SetBackgroundFade(Library.BackgroundSurfaceFade or 0.45)
+
+	return true
+end
+
 function Library:CreateWindow(...)
 	local Arguments = { ... }
 	local Config = { AnchorPoint = Vector2.zero }
@@ -3169,9 +4000,6 @@ function Library:CreateWindow(...)
 	end
 	if type(Config.TabPadding) ~= "number" then
 		Config.TabPadding = 0
-	end
-	if type(Config.MenuFadeTime) ~= "number" then
-		Config.MenuFadeTime = 0.2
 	end
 
 	if typeof(Config.Position) ~= "UDim2" then
@@ -3238,6 +4066,42 @@ function Library:CreateWindow(...)
 		BorderColor3 = "AccentColor",
 	})
 
+	local BackgroundImage = Library:Create("ImageLabel", {
+		Name = "BackgroundImage",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.new(1, 0, 1, 0),
+		Image = "",
+		ImageTransparency = 1,
+		ScaleType = Enum.ScaleType.Crop,
+		ZIndex = 1,
+		Parent = Inner,
+	})
+
+	local BackgroundShade = Library:Create("Frame", {
+		Name = "BackgroundShade",
+		BackgroundColor3 = Library.MainColor,
+		BorderSizePixel = 0,
+		BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 1, 0),
+		ZIndex = 1,
+		Parent = Inner,
+	})
+
+	Library:AddToRegistry(BackgroundShade, {
+		BackgroundColor3 = "MainColor",
+	})
+
+	Library.BackgroundImage = BackgroundImage
+	Library.BackgroundShade = BackgroundShade
+	Library.BackgroundSurfaces = Library.BackgroundSurfaces or {}
+
+	if Library.BackgroundValue then
+		task.defer(function()
+			Library:SetBackgroundImage(Library.BackgroundValue, Library.BackgroundTransparency)
+		end)
+	end
+
 	local WindowLabel = Library:CreateLabel({
 		Position = UDim2.new(0, 7, 0, 0),
 		Size = UDim2.new(0, 0, 0, 25),
@@ -3277,14 +4141,14 @@ function Library:CreateWindow(...)
 
 	local TabArea = Library:Create("Frame", {
 		BackgroundTransparency = 1,
-		Position = UDim2.new(0, 8, 0, 8),
-		Size = UDim2.new(1, -16, 0, 21),
+		Position = UDim2.new(0, 0, 0, 0),
+		Size = UDim2.new(1, 0, 0, 21),
 		ZIndex = 1,
 		Parent = MainSectionInner,
 	})
 
 	local TabListLayout = Library:Create("UIListLayout", {
-		Padding = UDim.new(0, Config.TabPadding),
+		Padding = UDim.new(0, 0),
 		FillDirection = Enum.FillDirection.Horizontal,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalFlex = Enum.UIFlexAlignment.Fill,
@@ -3294,8 +4158,8 @@ function Library:CreateWindow(...)
 	local TabContainer = Library:Create("Frame", {
 		BackgroundColor3 = Library.MainColor,
 		BorderColor3 = Library.OutlineColor,
-		Position = UDim2.new(0, 8, 0, 30),
-		Size = UDim2.new(1, -16, 1, -38),
+		Position = UDim2.new(0, 0, 0, 21),
+		Size = UDim2.new(1, 0, 1, -21),
 		ZIndex = 2,
 		Parent = MainSectionInner,
 	})
@@ -3304,6 +4168,10 @@ function Library:CreateWindow(...)
 		BackgroundColor3 = "MainColor",
 		BorderColor3 = "OutlineColor",
 	})
+
+	Library:AddBackgroundSurface(MainSectionOuter)
+	Library:AddBackgroundSurface(MainSectionInner)
+	Library:AddBackgroundSurface(TabContainer)
 
 	function Window:SetWindowTitle(Title)
 		WindowLabel.Text = Title
@@ -3315,12 +4183,10 @@ function Library:CreateWindow(...)
 			Tabboxes = {},
 		}
 
-		local TabButtonWidth = Library:GetTextBounds(Name, Library.FontFace, 16)
-
 		local TabButton = Library:Create("Frame", {
 			BackgroundColor3 = Library.BackgroundColor,
 			BorderColor3 = Library.OutlineColor,
-			Size = UDim2.new(0, 8 + 4, 1, 0),
+			Size = UDim2.new(0, 0, 1, 0),
 			ZIndex = 1,
 			Parent = TabArea,
 		})
@@ -3341,7 +4207,7 @@ function Library:CreateWindow(...)
 
 		local TabButtonLabel = Library:CreateLabel({
 			Position = UDim2.new(0, 0, 0, 0),
-			Size = UDim2.new(1, 0, 1, -1),
+			Size = UDim2.new(1, 0, 1, 0),
 			Text = Name,
 			ZIndex = 1,
 			Parent = TabButton,
@@ -3498,6 +4364,8 @@ function Library:CreateWindow(...)
 				BackgroundColor3 = "BackgroundColor",
 			})
 
+			Library:AddBackgroundSurface(BoxInner)
+
 			local Highlight = Library:Create("Frame", {
 				BackgroundColor3 = Library.AccentColor,
 				BorderSizePixel = 0,
@@ -3588,6 +4456,8 @@ function Library:CreateWindow(...)
 			Library:AddToRegistry(BoxInner, {
 				BackgroundColor3 = "BackgroundColor",
 			})
+
+			Library:AddBackgroundSurface(BoxInner)
 
 			local Highlight = Library:Create("Frame", {
 				BackgroundColor3 = Library.AccentColor,
@@ -3716,6 +4586,8 @@ function Library:CreateWindow(...)
 			Library:AddToRegistry(BoxInner, {
 				BackgroundColor3 = "BackgroundColor",
 			})
+
+			Library:AddBackgroundSurface(BoxInner)
 
 			local Highlight = Library:Create("Frame", {
 				BackgroundColor3 = Library.AccentColor,
@@ -3915,38 +4787,24 @@ function Library:CreateWindow(...)
 		end
 	end
 
-	local TransparencyCache = {}
-	local BlurTween = nil
 	local Toggled = false
-	local Fading = false
 
+	-- open/close is instant on purpose. Tweening the blur plus the transparency of
+	-- every descendant walked the whole gui tree and spawned hundreds of tweens per
+	-- toggle, which is what made the menu stutter over the game.
 	function Library:Toggle()
-		if Fading then
-			return
-		end
-
 		local Lighting = game:FindService("Lighting")
 		local MenuBlur = Lighting:FindFirstChild("MenuBlur") or Instance.new("BlurEffect", Lighting)
 		MenuBlur.Name = "MenuBlur"
-		MenuBlur.Enabled = getgenv().MenuBlurEnabled
-
-		if BlurTween then
-			BlurTween:Cancel()
-			BlurTween = nil
-		end
-
-		Fading = true
-		local FadeTime = Config.MenuFadeTime
 
 		Toggled = not Toggled
 		ModalElement.Modal = Toggled
+		Outer.Visible = Toggled
+
+		MenuBlur.Enabled = Toggled and getgenv().MenuBlurEnabled == true
+		MenuBlur.Size = Toggled and 20 or 0
 
 		if Toggled then
-			Outer.Visible = true
-
-			BlurTween = TweenService:Create(MenuBlur, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { Size = 20 })
-			BlurTween:Play()
-
 			task.spawn(function()
 				-- TODO: add cursor fade?
 				local State = InputService.MouseIconEnabled
@@ -3987,54 +4845,7 @@ function Library:CreateWindow(...)
 				Cursor:Remove()
 				CursorOutline:Remove()
 			end)
-		else
-			BlurTween = TweenService:Create(MenuBlur, TweenInfo.new(FadeTime, Enum.EasingStyle.Linear), { Size = 0 })
-			BlurTween:Play()
 		end
-
-		for _, Desc in next, Outer:GetDescendants() do
-			local Properties = {}
-
-			if Desc:IsA("ImageLabel") then
-				table.insert(Properties, "ImageTransparency")
-				table.insert(Properties, "BackgroundTransparency")
-			elseif Desc:IsA("TextLabel") or Desc:IsA("TextBox") then
-				table.insert(Properties, "TextTransparency")
-			elseif Desc:IsA("Frame") or Desc:IsA("ScrollingFrame") then
-				table.insert(Properties, "BackgroundTransparency")
-			elseif Desc:IsA("UIStroke") then
-				table.insert(Properties, "Transparency")
-			end
-
-			local Cache = TransparencyCache[Desc]
-
-			if not Cache then
-				Cache = {}
-				TransparencyCache[Desc] = Cache
-			end
-
-			for _, Prop in next, Properties do
-				if not Cache[Prop] then
-					Cache[Prop] = Desc[Prop]
-				end
-
-				if Cache[Prop] == 1 then
-					continue
-				end
-
-				TweenService:Create(
-					Desc,
-					TweenInfo.new(FadeTime, Enum.EasingStyle.Linear),
-					{ [Prop] = Toggled and Cache[Prop] or 1 }
-				):Play()
-			end
-		end
-
-		task.wait(FadeTime)
-
-		Outer.Visible = Toggled
-
-		Fading = false
 	end
 
 	Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
