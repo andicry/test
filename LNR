@@ -1226,7 +1226,14 @@ do
 		function KeyPicker:Update()
 			local State = KeyPicker:GetState()
 
-			ContainerLabel.Text = string.format("[%s] %s (%s)", KeyPicker.Value, Info.Text, KeyPicker.Mode)
+			-- Configs can briefly restore a key before its mode is available. Keep
+			-- the HUD update valid while that state is being rebuilt.
+			ContainerLabel.Text = string.format(
+				"[%s] %s (%s)",
+				tostring(KeyPicker.Value or "-"),
+				tostring(Info.Text or "Keybind"),
+				tostring(KeyPicker.Mode or "Toggle")
+			)
 
 			ContainerLabel.Visible = not KeyPicker.NoUI
 			ContainerLabel.TextColor3 = State and Library.AccentColor or Library.FontColor
@@ -3003,6 +3010,8 @@ do
 
 		function Slider:Display()
 			local Suffix = Info.Suffix or ""
+			local TrackWidth = math.max(1, SliderInner.AbsoluteSize.X)
+			Slider.MaxSize = TrackWidth
 
 			if Info.Compact then
 				DisplayLabel.Text = Info.Text .. ": " .. Slider.Value .. Suffix
@@ -3012,7 +3021,7 @@ do
 				DisplayLabel.Text = string.format("%s/%s", Slider.Value .. Suffix, Slider.Max .. Suffix)
 			end
 
-			local X = math.ceil(Library:MapValue(Slider.Value, Slider.Min, Slider.Max, 0, Slider.MaxSize))
+			local X = math.ceil(Library:MapValue(Slider.Value, Slider.Min, Slider.Max, 0, TrackWidth))
 			Fill.Size = UDim2.new(0, X, 1, 0)
 
 			HideBorderRight.Visible = not (X == Slider.MaxSize or X == 0)
@@ -3032,7 +3041,8 @@ do
 		end
 
 		function Slider:GetValueFromXOffset(X)
-			return Round(Library:MapValue(X, 0, Slider.MaxSize, Slider.Min, Slider.Max))
+			local TrackWidth = math.max(1, SliderInner.AbsoluteSize.X)
+			return Round(Library:MapValue(X, 0, TrackWidth, Slider.Min, Slider.Max))
 		end
 
 		function Slider:SetValue(Str)
@@ -3056,33 +3066,47 @@ do
 			Slider:Display()
 		end
 
+		local Dragging = false
+
+		local function UpdateFromMouse()
+			local MinX = SliderInner.AbsolutePosition.X
+			local MaxX = MinX + SliderInner.AbsoluteSize.X
+			local TrackWidth = math.max(1, MaxX - MinX)
+			local X = math.clamp(Mouse.X - MinX, 0, TrackWidth)
+			local NewValue = Slider:GetValueFromXOffset(X)
+			local OldValue = Slider.Value
+
+			if NewValue == OldValue then
+				return
+			end
+
+			Slider.Value = NewValue
+			Slider:Display()
+			Library:SafeCallback(Slider.Callback, Slider.Value)
+			Library:SafeCallback(Slider.Changed, Slider.Value)
+		end
+
 		SliderInner.InputBegan:Connect(function(Input)
-			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
-				local mPos = Mouse.X
-				local gPos = Fill.Size.X.Offset
-				local Diff = mPos - (Fill.AbsolutePosition.X + gPos)
+			if Input.UserInputType ~= Enum.UserInputType.MouseButton1 or Library:MouseIsOverOpenedFrame() then
+				return
+			end
 
-				while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-					local nMPos = Mouse.X
-					local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, Slider.MaxSize)
+			Dragging = true
+			UpdateFromMouse()
+		end)
 
-					local nValue = Slider:GetValueFromXOffset(nX)
-					local OldValue = Slider.Value
-					Slider.Value = nValue
+		Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+			if Dragging and Input.UserInputType == Enum.UserInputType.MouseMovement then
+				UpdateFromMouse()
+			end
+		end))
 
-					Slider:Display()
-
-					if nValue ~= OldValue then
-						Library:SafeCallback(Slider.Callback, Slider.Value)
-						Library:SafeCallback(Slider.Changed, Slider.Value)
-					end
-
-					RenderStepped:Wait()
-				end
-
+		Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 and Dragging then
+				Dragging = false
 				Library:AttemptSave()
 			end
-		end)
+		end))
 
 		Slider:Display()
 		Groupbox:AddBlank(Info.BlankSize or 6)
@@ -4300,6 +4324,14 @@ function Library:CreateWindow(...)
 			ZIndex = 1,
 			Parent = TabArea,
 		})
+		Tab.Button = TabButton
+		local function GetTabCount()
+			local Count = 0
+			for _ in next, Window.Tabs do
+				Count = Count + 1
+			end
+			return Count + 1
+		end
 
 		Library:AddToRegistry(TabButton, {
 			BackgroundColor3 = "BackgroundColor",
@@ -4404,7 +4436,7 @@ function Library:CreateWindow(...)
 
 			TabButton.BackgroundColor3 = Library.MainColor
 			TabButton.ZIndex = 3
-			TabButton.Size = UDim2.new(0, 0, 1, 1)
+			TabButton.Size = UDim2.new(1 / GetTabCount(), 0, 1, 1)
 			Library.RegistryMap[TabButton].Properties.BackgroundColor3 = "MainColor"
 
 			TabFrame.Visible = true
@@ -4413,7 +4445,7 @@ function Library:CreateWindow(...)
 		function Tab:HideTab()
 			TabButton.BackgroundColor3 = Library.BackgroundColor
 			TabButton.ZIndex = 1
-			TabButton.Size = UDim2.new(0, 0, 1, 0)
+			TabButton.Size = UDim2.new(1 / GetTabCount(), 0, 1, 0)
 			Library.RegistryMap[TabButton].Properties.BackgroundColor3 = "BackgroundColor"
 			TabFrame.Visible = false
 		end
@@ -4862,6 +4894,13 @@ function Library:CreateWindow(...)
 		end
 
 		Window.Tabs[Name] = Tab
+		local TabCount = 0
+		for _ in next, Window.Tabs do
+			TabCount = TabCount + 1
+		end
+		for _, ExistingTab in next, Window.Tabs do
+			ExistingTab.Button.Size = UDim2.new(1 / TabCount, 0, 1, ExistingTab == Tab and 1 or 0)
+		end
 		return Tab
 	end
 
