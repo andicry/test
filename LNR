@@ -67,6 +67,9 @@ local Library = {
 	OpenedFrames = {},
 	DependencyBoxes = {},
 	BackgroundSurfaces = {},
+	BackgroundAssets = {},
+	PlayerStatuses = {},
+	DefaultBackgroundImage = "https://drive.google.com/file/d/1bu3z5mqOViaa4sfBRmzNcvbxGlMG539c/view?usp=sharing",
 
 	Signals = {},
 	ScreenGui = ScreenGui,
@@ -420,6 +423,52 @@ end
 function Library:GiveSignal(Signal)
 	-- Only used for signals not attached to library instances, as those should be cleaned up on object destruction by Roblox
 	table.insert(Library.Signals, Signal)
+end
+
+-- All slider controls share one movement/release dispatcher instead of each
+-- listening to every input event. No polling or idle render loop is needed.
+function Library:BindDrag(Target, Update, Finished)
+	if not Library.DragDispatcher then
+		local Dispatcher = {}
+		Library.DragDispatcher = Dispatcher
+		function Dispatcher:Finish()
+			local Active = self.Active
+			self.Active = nil
+			if Active and Active.Finished then Active.Finished() end
+		end
+		Library:GiveSignal(InputService.InputChanged:Connect(function(Input)
+			local Active = Dispatcher.Active
+			if not Active then return end
+			if not Active.Target.Parent then Dispatcher:Finish(); return end
+			if (Active.Touch and Input == Active.Input)
+				or (not Active.Touch and Input.UserInputType == Enum.UserInputType.MouseMovement) then
+				local Current = Active.Target
+				while Current and Current ~= ScreenGui do
+					if Current:IsA("GuiObject") and not Current.Visible then Dispatcher:Finish(); return end
+					Current = Current.Parent
+				end
+				Active.Update(Input, false)
+			end
+		end))
+		Library:GiveSignal(InputService.InputEnded:Connect(function(Input)
+			local Active = Dispatcher.Active
+			if Active and ((Active.Touch and Input == Active.Input)
+				or (not Active.Touch and Input.UserInputType == Enum.UserInputType.MouseButton1)) then
+				Dispatcher:Finish()
+			end
+		end))
+		Library:GiveSignal(InputService.WindowFocusReleased:Connect(function() Dispatcher:Finish() end))
+	end
+	Target.Active = true
+	Target.InputBegan:Connect(function(Input)
+		local Touch = Input.UserInputType == Enum.UserInputType.Touch
+		if not Touch and Input.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+		if Library:MouseIsOverOpenedFrame() then return end
+		local Dispatcher = Library.DragDispatcher
+		Dispatcher:Finish()
+		Dispatcher.Active = { Target = Target, Update = Update, Finished = Finished, Input = Input, Touch = Touch }
+		Update(Input, true)
+	end)
 end
 
 function Library:Unload()
@@ -3308,7 +3357,7 @@ do
 			TopImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 			BottomImage = "rbxasset://textures/ui/Scroll/scroll-middle.png",
 
-			ScrollBarThickness = 3,
+			ScrollBarThickness = 0,
 			ScrollBarImageColor3 = Library.AccentColor,
 		})
 
@@ -3597,6 +3646,265 @@ do
 		Options[Idx] = Dropdown
 
 		return Dropdown
+	end
+
+	-- Always-open alternative to a popup dropdown, with live search and wheel scrolling.
+	function Funcs:AddSearchList(Idx, Info)
+		Info = Info or {}
+		local Groupbox = self
+		local Height = math.max(44, tonumber(Info.Height) or 190)
+		local Rows = {}
+		local RowHeight, RowGap = 20, 2
+		local SearchList = {
+			Type = "Dropdown", -- Keep the existing dropdown config format.
+			IsSearchList = true,
+			Multi = Info.Multi == true,
+			AllowNull = Info.AllowNull ~= false,
+			Values = {},
+			Callback = Info.Callback,
+		}
+		SearchList.Value = SearchList.Multi and {} or nil
+
+		local Holder = Library:Create("Frame", {
+			Name = "SearchList",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Size = UDim2.new(1, -4, 0, Height + 28),
+			ZIndex = 5,
+			Parent = Groupbox.Container,
+		})
+		local SearchOuter = Library:Create("Frame", {
+			BackgroundColor3 = Library.MainColor,
+			BorderColor3 = Library.Black,
+			Size = UDim2.new(1, 0, 0, 20),
+			ZIndex = 6,
+			Parent = Holder,
+		})
+		Library:AddToRegistry(SearchOuter, { BackgroundColor3 = "MainColor", BorderColor3 = "Black" })
+		Library:Create("UIGradient", {
+			Rotation = 90,
+			Color = ColorSequence.new(Color3.new(1, 1, 1), Color3.fromRGB(170, 170, 170)),
+			Parent = SearchOuter,
+		})
+		local SearchInput = Library:Create("TextBox", {
+			Name = "Search",
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Position = UDim2.fromOffset(6, 0),
+			Size = UDim2.new(1, -12, 1, 0),
+			ClearTextOnFocus = false,
+			MultiLine = false,
+			Text = "",
+			PlaceholderText = Info.Placeholder or "Search...",
+			PlaceholderColor3 = Color3.fromRGB(145, 145, 145),
+			TextColor3 = Library.FontColor,
+			TextSize = 12,
+			FontFace = Library.FontFace,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			ZIndex = 7,
+			Parent = SearchOuter,
+		})
+		Library:ApplyTextStroke(SearchInput)
+		Library:AddToRegistry(SearchInput, { TextColor3 = "FontColor" })
+		local Scrolling = Library:Create("ScrollingFrame", {
+			Name = "Items",
+			BackgroundColor3 = Library.BackgroundColor,
+			BorderColor3 = Library.Black,
+			Position = UDim2.fromOffset(0, 28),
+			Size = UDim2.new(1, 0, 0, Height),
+			CanvasSize = UDim2.new(),
+			ScrollingDirection = Enum.ScrollingDirection.Y,
+			ElasticBehavior = Enum.ElasticBehavior.Never,
+			ScrollBarThickness = 0,
+			ScrollBarImageTransparency = 1,
+			ClipsDescendants = true,
+			Active = true,
+			ZIndex = 6,
+			Parent = Holder,
+		})
+		Library:AddToRegistry(Scrolling, { BackgroundColor3 = "BackgroundColor", BorderColor3 = "Black" })
+		Library:Create("UIPadding", {
+			PaddingTop = UDim.new(0, 5),
+			PaddingBottom = UDim.new(0, 5),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+			Parent = Scrolling,
+		})
+		Library:Create("UIListLayout", {
+			Padding = UDim.new(0, RowGap),
+			SortOrder = Enum.SortOrder.LayoutOrder,
+			Parent = Scrolling,
+		})
+		local EmptyLabel = Library:CreateLabel({
+			Position = UDim2.fromOffset(8, 33),
+			Size = UDim2.new(1, -16, 0, 20),
+			Text = "No results",
+			TextTransparency = 0.4,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			Visible = false,
+			ZIndex = 7,
+			Parent = Holder,
+		})
+
+		local function PaintRow(Row)
+			local Selected = SearchList.Multi and SearchList.Value[Row.Value] == true
+				or (not SearchList.Multi and SearchList.Value == Row.Value)
+			Row.Button.TextColor3 = Selected and Library.AccentColor or Library.FontColor
+			Library.RegistryMap[Row.Button].Properties.TextColor3 = Selected and "AccentColor" or "FontColor"
+			Row.Button.BackgroundTransparency = Selected and 0.35 or (Row.Hovered and 0.65 or 1)
+			Row.Indicator.Visible = Selected
+		end
+
+		local function Filter()
+			local Query = SearchInput.Text:lower()
+			local Count = 0
+			for _, Row in ipairs(Rows) do
+				local Visible = Query == "" or Row.SearchText:find(Query, 1, true) ~= nil
+				Row.Button.Visible = Visible
+				if Visible then
+					Count = Count + 1
+				end
+			end
+			SearchList.VisibleCount = Count
+			Scrolling.CanvasPosition = Vector2.zero
+			Scrolling.CanvasSize = UDim2.fromOffset(0, 10 + Count * RowHeight + math.max(0, Count - 1) * RowGap)
+			EmptyLabel.Visible = Count == 0
+		end
+
+		function SearchList:Get()
+			return self.Multi and table.clone(self.Value) or self.Value
+		end
+
+		function SearchList:SetValue(Value, Silent)
+			local NextValue
+			local Changed = false
+			if self.Multi then
+				NextValue = {}
+				if type(Value) == "table" then
+					for _, Item in ipairs(self.Values) do
+						if Value[Item] == true or table.find(Value, Item) then
+							NextValue[Item] = true
+						end
+					end
+				end
+				if not self.AllowNull and not next(NextValue) and self.Values[1] ~= nil then
+					NextValue[self.Values[1]] = true
+				end
+				for Item in pairs(NextValue) do
+					if not self.Value[Item] then Changed = true end
+				end
+				for Item in pairs(self.Value) do
+					if not NextValue[Item] then Changed = true end
+				end
+			else
+				NextValue = table.find(self.Values, Value) and Value or nil
+				if NextValue == nil and not self.AllowNull then NextValue = self.Values[1] end
+				Changed = self.Value ~= NextValue
+			end
+			self.Value = NextValue
+			for _, Row in ipairs(Rows) do PaintRow(Row) end
+			if Changed and not Silent then
+				Library:SafeCallback(self.Callback, self:Get())
+				Library:SafeCallback(self.Changed, self:Get())
+			end
+		end
+
+		function SearchList:SetValues(Values)
+			assert(type(Values) == "table", "AddSearchList: Values must be a list.")
+			local OldValue = self:Get()
+			local Seen = {}
+			self.Values = {}
+			for _, Item in ipairs(Values) do
+				if (type(Item) == "string" or type(Item) == "number") and not Seen[Item] then
+					Seen[Item] = true
+					table.insert(self.Values, Item)
+				end
+			end
+			for _, Row in ipairs(Rows) do Row.Button:Destroy() end
+			table.clear(Rows)
+			for Index, Item in ipairs(self.Values) do
+				local Button = Library:Create("TextButton", {
+					Name = "Option",
+					BackgroundColor3 = Library.MainColor,
+					BackgroundTransparency = 1,
+					BorderSizePixel = 0,
+					AutoButtonColor = false,
+					Size = UDim2.new(1, 0, 0, RowHeight),
+					LayoutOrder = Index,
+					Text = tostring(Item),
+					TextColor3 = Library.FontColor,
+					TextSize = 12,
+					FontFace = Library.FontFace,
+					TextTruncate = Enum.TextTruncate.AtEnd,
+					TextXAlignment = Enum.TextXAlignment.Left,
+					ZIndex = 7,
+					Parent = Scrolling,
+				})
+				Library:ApplyTextStroke(Button)
+				Library:AddToRegistry(Button, { BackgroundColor3 = "MainColor", TextColor3 = "FontColor" })
+				local Indicator = Library:Create("Frame", {
+					Name = "SelectionIndicator",
+					BackgroundColor3 = Library.AccentColor,
+					BorderSizePixel = 0,
+					Position = UDim2.fromOffset(-4, 3),
+					Size = UDim2.new(0, 1, 1, -6),
+					Visible = false,
+					ZIndex = 8,
+					Parent = Button,
+				})
+				Library:AddToRegistry(Indicator, { BackgroundColor3 = "AccentColor" })
+				local Row = { Value = Item, Button = Button, Indicator = Indicator, SearchText = tostring(Item):lower() }
+				table.insert(Rows, Row)
+				Button.MouseEnter:Connect(function() Row.Hovered = true; PaintRow(Row) end)
+				Button.MouseLeave:Connect(function() Row.Hovered = false; PaintRow(Row) end)
+				Button.Activated:Connect(function()
+					if Library:MouseIsOverOpenedFrame() then return end
+					if self.Multi then
+						local Selected = self:Get()
+						if Selected[Item] then
+							if not self.AllowNull then
+								local Count = 0
+								for _ in pairs(Selected) do Count = Count + 1 end
+								if Count == 1 then return end
+							end
+							Selected[Item] = nil
+						else
+							Selected[Item] = true
+						end
+						self:SetValue(Selected)
+					else
+						self:SetValue(Item)
+					end
+					Library:AttemptSave()
+				end)
+			end
+			self:SetValue(OldValue, true)
+			Filter()
+		end
+
+		function SearchList:SetSearch(Query)
+			SearchInput.Text = tostring(Query or "")
+		end
+		function SearchList:OnChanged(Callback)
+			self.Changed = Callback
+			Library:SafeCallback(Callback, self:Get())
+		end
+		SearchList.Refresh = SearchList.SetValues
+		SearchList.Set = SearchList.SetValue
+		SearchList.Frame = Holder
+		SearchList.ScrollingFrame = Scrolling
+		SearchList.Search = { Input = SearchInput }
+		SearchInput:GetPropertyChangedSignal("Text"):Connect(Filter)
+		SearchList:SetValues(Info.Values or Info.Items or {})
+		local Default = Info.Default
+		if type(Default) == "number" and not table.find(SearchList.Values, Default) then
+			Default = SearchList.Values[Default]
+		end
+		SearchList:SetValue(Default, true)
+		Groupbox:AddBlank(Info.BlankSize or 5)
+		Groupbox:Resize()
+		Options[Idx] = SearchList
+		return SearchList
 	end
 
 	function Funcs:AddDependencyBox()
@@ -4245,7 +4553,7 @@ function Library:CreateWindow(...)
 
 	local MainSectionOuter = Library:Create("Frame", {
 		BackgroundColor3 = Library.BackgroundColor,
-		BorderColor3 = Library.OutlineColor,
+		BorderSizePixel = 0,
 		Position = UDim2.new(0, 8, 0, 25),
 		Size = UDim2.new(1, -16, 1, -33),
 		ZIndex = 1,
@@ -4254,13 +4562,11 @@ function Library:CreateWindow(...)
 
 	Library:AddToRegistry(MainSectionOuter, {
 		BackgroundColor3 = "BackgroundColor",
-		BorderColor3 = "OutlineColor",
 	})
 
 	local MainSectionInner = Library:Create("Frame", {
 		BackgroundColor3 = Library.BackgroundColor,
-		BorderColor3 = Color3.new(0, 0, 0),
-		BorderMode = Enum.BorderMode.Inset,
+		BorderSizePixel = 0,
 		Position = UDim2.new(0, 0, 0, 0),
 		Size = UDim2.new(1, 0, 1, 0),
 		ZIndex = 1,
@@ -4283,13 +4589,12 @@ function Library:CreateWindow(...)
 		Padding = UDim.new(0, 0),
 		FillDirection = Enum.FillDirection.Horizontal,
 		SortOrder = Enum.SortOrder.LayoutOrder,
-		HorizontalFlex = Enum.UIFlexAlignment.Fill,
 		Parent = TabArea,
 	})
 
 	local TabContainer = Library:Create("Frame", {
 		BackgroundColor3 = Library.MainColor,
-		BorderColor3 = Library.OutlineColor,
+		BorderSizePixel = 0,
 		ClipsDescendants = true,
 		Position = UDim2.new(0, 0, 0, 21),
 		Size = UDim2.new(1, 0, 1, -21),
@@ -4299,7 +4604,6 @@ function Library:CreateWindow(...)
 
 	Library:AddToRegistry(TabContainer, {
 		BackgroundColor3 = "MainColor",
-		BorderColor3 = "OutlineColor",
 	})
 
 	Library:AddBackgroundSurface(MainSectionOuter)
@@ -4330,7 +4634,10 @@ function Library:CreateWindow(...)
 			for _ in next, Window.Tabs do
 				Count = Count + 1
 			end
-			return Count + 1
+			if not Window.Tabs[Name] then
+				Count = Count + 1
+			end
+			return math.max(1, Count)
 		end
 
 		Library:AddToRegistry(TabButton, {
@@ -4440,6 +4747,7 @@ function Library:CreateWindow(...)
 			Library.RegistryMap[TabButton].Properties.BackgroundColor3 = "MainColor"
 
 			TabFrame.Visible = true
+			Window.ActiveTab = Tab
 		end
 
 		function Tab:HideTab()
@@ -4649,12 +4957,12 @@ function Library:CreateWindow(...)
 				end
 
 				Container.CanvasSize = UDim2.new(0, 0, 0, ContentHeight)
-				Container.ScrollBarThickness = ContentHeight > Container.AbsoluteSize.Y and 1 or 0
+				Container.ScrollBarThickness = 0
 			end
 
 			Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 				Container.CanvasSize = UDim2.new(0, 0, 0, Layout.AbsoluteContentSize.Y)
-				Container.ScrollBarThickness = Layout.AbsoluteContentSize.Y > Container.AbsoluteSize.Y and 1 or 0
+				Container.ScrollBarThickness = 0
 			end)
 
 			function Scrollbox:Resize() end
@@ -4888,18 +5196,24 @@ function Library:CreateWindow(...)
 			end
 		end)
 
+		Window.Tabs[Name] = Tab
+
 		-- This was the first tab added, so we show it by default.
 		if #TabContainer:GetChildren() == 1 then
 			Tab:ShowTab()
 		end
 
-		Window.Tabs[Name] = Tab
 		local TabCount = 0
 		for _ in next, Window.Tabs do
 			TabCount = TabCount + 1
 		end
 		for _, ExistingTab in next, Window.Tabs do
-			ExistingTab.Button.Size = UDim2.new(1 / TabCount, 0, 1, ExistingTab == Tab and 1 or 0)
+			ExistingTab.Button.Size = UDim2.new(
+				1 / TabCount,
+				0,
+				1,
+				ExistingTab == Window.ActiveTab and 1 or 0
+			)
 		end
 		return Tab
 	end
