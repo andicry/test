@@ -1,0 +1,1440 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local localPlayer = Players.LocalPlayer
+
+local ESP_BODY_PARTS = {
+	Head = true,
+	Torso = true,
+	["Left Arm"] = true,
+	["Right Arm"] = true,
+	["Left Leg"] = true,
+	["Right Leg"] = true,
+	UpperTorso = true,
+	LowerTorso = true,
+	LeftUpperArm = true,
+	LeftLowerArm = true,
+	LeftHand = true,
+	RightUpperArm = true,
+	RightLowerArm = true,
+	RightHand = true,
+	LeftUpperLeg = true,
+	LeftLowerLeg = true,
+	LeftFoot = true,
+	RightUpperLeg = true,
+	RightLowerLeg = true,
+	RightFoot = true,
+}
+
+local ESP_DEFAULTS = {
+	Enabled = true,
+	Hz = 75,
+
+	PaddingX = 3,
+	PaddingY = 3,
+
+	Box = true,
+	BoxStyle = "Full",
+	BoxColor = Color3.fromRGB(245, 245, 245),
+	BoxThickness = 1,
+	BoxTransparency = 0,
+	OutlineColor = Color3.fromRGB(0, 0, 0),
+	OutlineThickness = 1,
+
+	CornerX = 0.25,
+	CornerY = 0.25,
+
+	Name = true,
+	Weapon = true,
+	Distance = true,
+	TextSize = 12,
+	TextColor = Color3.fromRGB(245, 245, 245),
+	TextOutlineColor = Color3.fromRGB(0, 0, 0),
+	TextOutlineTransparency = 0,
+	TextPadding = 3,
+
+	NameColor = nil,
+	WeaponColor = nil,
+	DistanceColor = nil,
+	FlagColor = nil,
+
+	Health = true,
+	HealthPosition = "Left",
+	HealthColor = Color3.fromRGB(120, 255, 130),
+	HealthWidth = 3,
+	HealthPadding = 2,
+	HealthNumber = false,
+
+	Armor = true,
+	ArmorColor = Color3.fromRGB(85, 165, 255),
+	ArmorWidth = 3,
+	ArmorPadding = 2,
+	ArmorNumber = false,
+	DefaultMaxArmor = 100,
+
+	BarOutlineColor = Color3.fromRGB(0, 0, 0),
+	BarBackgroundColor = Color3.fromRGB(35, 35, 40),
+	BarOutlineThickness = 1,
+	BarSmoothness = 14,
+
+	Flags = false,
+	FlagIdle = true,
+	FlagWalking = true,
+	FlagJumping = true,
+	FlagWalkingJumping = true,
+	FlagMoney = false,
+	FlagScoped = false,
+	FlagArmor = false,
+	FlagKO = false,
+	FlagPadding = 3,
+}
+
+local function espConfig(values)
+	local config = {}
+
+	for key, value in pairs(ESP_DEFAULTS) do
+		config[key] = value
+	end
+
+	for key, value in pairs(values or {}) do
+		config[key] = value
+	end
+
+	return config
+end
+
+local function make(className, properties, parent)
+	local object = Instance.new(className)
+
+	for key, value in pairs(properties or {}) do
+		object[key] = value
+	end
+
+	object.Parent = parent
+	return object
+end
+
+local function frame(parent, properties)
+	local defaults = {
+		BackgroundColor3 = Color3.fromRGB(30, 30, 34),
+		BorderSizePixel = 0,
+		ZIndex = 1,
+	}
+
+	for key, value in pairs(properties or {}) do
+		defaults[key] = value
+	end
+
+	return make("Frame", defaults, parent)
+end
+
+local function text(parent, value, properties)
+	local defaults = {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Font = Enum.Font.Gotham,
+		Text = tostring(value or ""),
+		TextSize = 10,
+		TextColor3 = Color3.fromRGB(235, 235, 235),
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		ZIndex = 5,
+	}
+
+	for key, entry in pairs(properties or {}) do
+		defaults[key] = entry
+	end
+
+	return make("TextLabel", defaults, parent)
+end
+
+local function espLabel(parent, z)
+	return text(parent, "", {
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(0, 0),
+		TextSize = 12,
+		TextColor3 = Color3.new(1, 1, 1),
+		TextStrokeColor3 = Color3.new(0, 0, 0),
+		TextStrokeTransparency = 0,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextTruncate = Enum.TextTruncate.None,
+		Visible = false,
+		ZIndex = z or 6,
+	})
+end
+
+local function espBorder(parent, z)
+	return {
+		Top = frame(parent, { BackgroundTransparency = 0, ZIndex = z }),
+		Bottom = frame(parent, { BackgroundTransparency = 0, ZIndex = z }),
+		Left = frame(parent, { BackgroundTransparency = 0, ZIndex = z }),
+		Right = frame(parent, { BackgroundTransparency = 0, ZIndex = z }),
+	}
+end
+
+local function espBar(parent, baseZ)
+	baseZ = baseZ or 3
+
+	local outline = frame(parent, { ZIndex = baseZ })
+	local background = frame(outline, { ZIndex = baseZ + 1 })
+	local fill = frame(background, { ZIndex = baseZ + 2 })
+
+	return {
+		Outline = outline,
+		Background = background,
+		Fill = fill,
+		Number = espLabel(parent, baseZ + 3),
+		Value = nil,
+	}
+end
+
+local function espRect(object, x, y, width, height, color, transparency)
+	object.Visible = width > 0 and height > 0
+	object.Position = UDim2.fromOffset(x, y)
+	object.Size = UDim2.fromOffset(math.max(0, width), math.max(0, height))
+	object.BackgroundColor3 = color
+	object.BackgroundTransparency = transparency or 0
+end
+
+local function espBorderVisible(border, visible)
+	border.Top.Visible = visible
+	border.Bottom.Visible = visible
+	border.Left.Visible = visible
+	border.Right.Visible = visible
+end
+
+local function espBorderRect(border, x, y, width, height, thickness, color, transparency)
+	thickness = math.min(thickness, width / 2, height / 2)
+
+	if thickness <= 0 then
+		return
+	end
+
+	espRect(border.Top, x, y, width, thickness, color, transparency)
+	espRect(border.Bottom, x, y + height - thickness, width, thickness, color, transparency)
+
+	espRect(
+		border.Left,
+		x,
+		y + thickness,
+		thickness,
+		height - thickness * 2,
+		color,
+		transparency
+	)
+
+	espRect(
+		border.Right,
+		x + width - thickness,
+		y + thickness,
+		thickness,
+		height - thickness * 2,
+		color,
+		transparency
+	)
+end
+
+local function espCornerRect(
+	corners,
+	outlines,
+	x,
+	y,
+	width,
+	height,
+	thickness,
+	cornerX,
+	cornerY,
+	color,
+	transparency,
+	outlineSize,
+	outlineColor
+)
+	local maxX = math.max(thickness, width / 2 - outlineSize)
+	local maxY = math.max(thickness, height / 2 - outlineSize)
+
+	local lengthX = math.clamp(width * cornerX, thickness, maxX)
+	local lengthY = math.clamp(height * cornerY, thickness, maxY)
+
+	if lengthX <= 0 or lengthY <= 0 then
+		for index = 1, 8 do
+			corners[index].Visible = false
+			outlines[index].Visible = false
+		end
+
+		return
+	end
+
+	local function bar(index, bx, by, bw, bh)
+		if outlineSize > 0 then
+			espRect(
+				outlines[index],
+				bx - outlineSize,
+				by - outlineSize,
+				bw + outlineSize * 2,
+				bh + outlineSize * 2,
+				outlineColor,
+				transparency
+			)
+		else
+			outlines[index].Visible = false
+		end
+
+		espRect(corners[index], bx, by, bw, bh, color, transparency)
+	end
+
+	bar(1, x, y, lengthX, thickness)
+	bar(2, x, y, thickness, lengthY)
+
+	bar(3, x + width - lengthX, y, lengthX, thickness)
+	bar(4, x + width - thickness, y, thickness, lengthY)
+
+	bar(5, x, y + height - thickness, lengthX, thickness)
+	bar(6, x, y + height - lengthY, thickness, lengthY)
+
+	bar(7, x + width - lengthX, y + height - thickness, lengthX, thickness)
+	bar(8, x + width - thickness, y + height - lengthY, thickness, lengthY)
+end
+
+local function espSetLabel(label, value, config, x, y, width, height, alignment, color)
+	label.Visible = true
+	label.Position = UDim2.fromOffset(x, y)
+	label.Size = UDim2.fromOffset(width, height)
+	label.Text = value
+	label.TextSize = config.TextSize
+	label.TextColor3 = color or config.TextColor
+	label.TextStrokeColor3 = config.TextOutlineColor
+	label.TextStrokeTransparency = math.clamp(config.TextOutlineTransparency, 0, 1)
+	label.TextXAlignment = alignment or Enum.TextXAlignment.Center
+end
+
+local function createESPObject(parent, baseZ)
+	baseZ = baseZ or 1
+
+	local container = frame(parent, {
+		Name = "ESPObject",
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Visible = false,
+		ZIndex = baseZ,
+	})
+
+	local corners = {}
+	local cornerOutline = {}
+
+	for index = 1, 8 do
+		cornerOutline[index] = frame(container, { ZIndex = baseZ + 1 })
+		corners[index] = frame(container, { ZIndex = baseZ + 2 })
+	end
+
+	local object = {
+		Container = container,
+		Outer = espBorder(container, baseZ + 1),
+		Main = espBorder(container, baseZ + 2),
+		Inner = espBorder(container, baseZ + 3),
+		Corners = corners,
+		CornerOutline = cornerOutline,
+		Name = espLabel(container, baseZ + 6),
+		Weapon = espLabel(container, baseZ + 6),
+		Distance = espLabel(container, baseZ + 6),
+		Health = espBar(container, baseZ),
+		Armor = espBar(container, baseZ),
+		Flags = {},
+	}
+
+	for index = 1, 8 do
+		object.Flags[index] = espLabel(container, baseZ + 6)
+	end
+
+	return object
+end
+
+local function espHide(object)
+	object.Container.Visible = false
+end
+
+local function espRender(object, state, config, dt)
+	if not state then
+		espHide(object)
+		return
+	end
+
+	dt = dt or 0
+
+	local left = math.floor(state.Left - math.max(0, config.PaddingX) + 0.5)
+	local top = math.floor(state.Top - math.max(0, config.PaddingY) + 0.5)
+	local right = math.floor(state.Right + math.max(0, config.PaddingX) + 0.5)
+	local bottom = math.floor(state.Bottom + math.max(0, config.PaddingY) + 0.5)
+
+	local width = right - left
+	local height = bottom - top
+	local thickness = math.max(1, math.floor(config.BoxThickness + 0.5))
+	local outline = math.max(0, math.floor(config.OutlineThickness + 0.5))
+
+	if width < thickness * 2 or height < thickness * 2 then
+		espHide(object)
+		return
+	end
+
+	object.Container.Visible = true
+
+	local boxVisible = config.Box == true
+	local boxOuter = boxVisible and outline or 0
+	local cornerMode = boxVisible and config.BoxStyle == "Corners"
+
+	local flatMode = boxVisible and not cornerMode
+
+	espBorderVisible(object.Main, flatMode)
+	espBorderVisible(object.Outer, flatMode and outline > 0)
+	espBorderVisible(object.Inner, flatMode and outline > 0)
+
+	if cornerMode then
+		espCornerRect(
+			object.Corners,
+			object.CornerOutline,
+			left,
+			top,
+			width,
+			height,
+			thickness,
+			config.CornerX or 0.25,
+			config.CornerY or 0.25,
+			config.BoxColor,
+			math.clamp(config.BoxTransparency, 0, 1),
+			outline,
+			config.OutlineColor
+		)
+	else
+		for index = 1, 8 do
+			object.Corners[index].Visible = false
+			object.CornerOutline[index].Visible = false
+		end
+	end
+
+	if flatMode then
+		espBorderRect(
+			object.Main,
+			left,
+			top,
+			width,
+			height,
+			thickness,
+			config.BoxColor,
+			math.clamp(config.BoxTransparency, 0, 1)
+		)
+
+		if outline > 0 then
+			espBorderRect(
+				object.Outer,
+				left - outline,
+				top - outline,
+				width + outline * 2,
+				height + outline * 2,
+				outline,
+				config.OutlineColor,
+				0
+			)
+
+			local innerWidth = width - thickness * 2
+			local innerHeight = height - thickness * 2
+
+			if innerWidth > 0 and innerHeight > 0 then
+				espBorderRect(
+					object.Inner,
+					left + thickness,
+					top + thickness,
+					innerWidth,
+					innerHeight,
+					outline,
+					config.OutlineColor,
+					0
+				)
+			else
+				espBorderVisible(object.Inner, false)
+			end
+		end
+	end
+
+	local textHeight = math.max(1, config.TextSize) + 3
+	local textPadding = math.max(0, config.TextPadding)
+	local barOutline = math.max(0, math.floor(config.BarOutlineThickness + 0.5))
+
+	if config.Name and state.Name and state.Name ~= "" then
+		espSetLabel(
+			object.Name,
+			state.Name,
+			config,
+			left - 60,
+			top - boxOuter - textPadding - textHeight,
+			width + 120,
+			textHeight,
+			nil,
+			config.NameColor
+		)
+	else
+		object.Name.Visible = false
+	end
+
+	local healthPosition = config.Health and (config.HealthPosition or "Left") or "Off"
+
+	if healthPosition == "Left" or healthPosition == "Right" then
+		local ratio = math.clamp(state.Health or 0, 0, 1)
+
+		if object.Health.Value == nil then
+			object.Health.Value = ratio
+		else
+			local alpha = 1 - math.exp(-math.max(0, config.BarSmoothness) * dt)
+			object.Health.Value = object.Health.Value + (ratio - object.Health.Value) * alpha
+		end
+
+		local value = object.Health.Value
+		local barWidth = math.max(1, math.floor(config.HealthWidth + 0.5))
+		local outerWidth = barWidth + barOutline * 2
+		local padding = math.max(0, config.HealthPadding)
+		local isRight = healthPosition == "Right"
+
+		local x = isRight
+			and (right + boxOuter + padding)
+			or (left - boxOuter - padding - outerWidth)
+
+		object.Health.Outline.Visible = true
+
+		espRect(
+			object.Health.Outline,
+			x,
+			top - barOutline,
+			outerWidth,
+			height + barOutline * 2,
+			config.BarOutlineColor
+		)
+
+		espRect(
+			object.Health.Background,
+			barOutline,
+			barOutline,
+			barWidth,
+			height,
+			config.BarBackgroundColor
+		)
+
+		if isRight then
+			object.Health.Fill.AnchorPoint = Vector2.new(1, 1)
+			object.Health.Fill.Position = UDim2.fromScale(1, 1)
+		else
+			object.Health.Fill.AnchorPoint = Vector2.new(0, 1)
+			object.Health.Fill.Position = UDim2.fromScale(0, 1)
+		end
+
+		object.Health.Fill.Size = UDim2.fromScale(1, value)
+		object.Health.Fill.BackgroundColor3 = config.HealthColor
+
+		if config.HealthNumber and value < 0.9999 then
+			local numberY = math.clamp(
+				top + height * (1 - value) - textHeight / 2,
+				top,
+				math.max(top, bottom - textHeight)
+			)
+
+			local numberX = isRight and (x + outerWidth + 2) or (x - 34)
+
+			espSetLabel(
+				object.Health.Number,
+				tostring(math.floor(value * 100)),
+				config,
+				numberX,
+				numberY,
+				32,
+				textHeight,
+				isRight and Enum.TextXAlignment.Left or Enum.TextXAlignment.Right
+			)
+		else
+			object.Health.Number.Visible = false
+		end
+	else
+		object.Health.Outline.Visible = false
+		object.Health.Number.Visible = false
+		object.Health.Value = nil
+	end
+
+	local armorOffset = 0
+
+	if config.Armor and state.Armor then
+		local ratio = math.clamp(state.Armor, 0, 1)
+
+		if object.Armor.Value == nil then
+			object.Armor.Value = ratio
+		else
+			local alpha = 1 - math.exp(-math.max(0, config.BarSmoothness) * dt)
+			object.Armor.Value = object.Armor.Value + (ratio - object.Armor.Value) * alpha
+		end
+
+		local value = object.Armor.Value
+		local barWidth = math.max(1, math.floor(config.ArmorWidth + 0.5))
+		local padding = math.max(0, config.ArmorPadding)
+		local outerHeight = barWidth + barOutline * 2
+		local y = bottom + boxOuter + padding
+
+		object.Armor.Outline.Visible = true
+
+		espRect(
+			object.Armor.Outline,
+			left - barOutline,
+			y,
+			width + barOutline * 2,
+			outerHeight,
+			config.BarOutlineColor
+		)
+
+		espRect(
+			object.Armor.Background,
+			barOutline,
+			barOutline,
+			width,
+			barWidth,
+			config.BarBackgroundColor
+		)
+
+		object.Armor.Fill.AnchorPoint = Vector2.zero
+		object.Armor.Fill.Position = UDim2.fromScale(0, 0)
+		object.Armor.Fill.Size = UDim2.fromScale(value, 1)
+		object.Armor.Fill.BackgroundColor3 = config.ArmorColor
+
+		armorOffset = padding + outerHeight
+
+		if config.ArmorNumber and value < 0.9999 then
+			local numberX = math.clamp(
+				left + width * value - 16,
+				left,
+				math.max(left, right - 32)
+			)
+
+			espSetLabel(
+				object.Armor.Number,
+				tostring(math.floor(value * 100)),
+				config,
+				numberX,
+				y + outerHeight + 1,
+				32,
+				textHeight
+			)
+
+			armorOffset = armorOffset + textHeight + 1
+		else
+			object.Armor.Number.Visible = false
+		end
+	else
+		object.Armor.Outline.Visible = false
+		object.Armor.Number.Visible = false
+		object.Armor.Value = nil
+	end
+
+	local bottomTextY = bottom + boxOuter + armorOffset + textPadding
+
+	if config.Weapon and state.Weapon and state.Weapon ~= "" then
+		espSetLabel(
+			object.Weapon,
+			state.Weapon,
+			config,
+			left - 60,
+			bottomTextY,
+			width + 120,
+			textHeight,
+			nil,
+			config.WeaponColor
+		)
+
+		bottomTextY = bottomTextY + textHeight
+	else
+		object.Weapon.Visible = false
+	end
+
+	if config.Distance and state.Distance then
+		espSetLabel(
+			object.Distance,
+			tostring(math.floor(state.Distance + 0.5)) .. " studs",
+			config,
+			left - 60,
+			bottomTextY,
+			width + 120,
+			textHeight,
+			nil,
+			config.DistanceColor
+		)
+	else
+		object.Distance.Visible = false
+	end
+
+	local flags = state.Flags or {}
+	local flagHeight = math.max(1, config.TextSize) + 1
+	local flagX = right + boxOuter + math.max(0, config.FlagPadding)
+
+	if healthPosition == "Right" then
+		flagX = flagX
+			+ (math.max(1, math.floor(config.HealthWidth + 0.5)) + barOutline * 2)
+			+ math.max(0, config.HealthPadding)
+	end
+
+	for index, label in ipairs(object.Flags) do
+		local value = config.Flags and flags[index]
+
+		if value then
+			label.Visible = true
+			label.Position = UDim2.fromOffset(flagX, top - boxOuter + (index - 1) * flagHeight)
+			label.Size = UDim2.fromOffset(130, flagHeight)
+			label.Text = value
+			label.TextSize = math.max(8, config.TextSize - 1)
+			label.TextColor3 = config.FlagColor or config.TextColor
+			label.TextStrokeColor3 = config.TextOutlineColor
+			label.TextStrokeTransparency = math.clamp(config.TextOutlineTransparency, 0, 1)
+			label.TextXAlignment = Enum.TextXAlignment.Left
+		else
+			label.Visible = false
+		end
+	end
+end
+
+local function espProjection(camera, viewportSize)
+	local fallbackFocal = viewportSize.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2))
+
+	if camera ~= workspace.CurrentCamera then
+		return viewportSize.X / 2, viewportSize.Y / 2, fallbackFocal
+	end
+
+	local frame = camera.CFrame
+
+	local center = camera:WorldToViewportPoint((frame * CFrame.new(0, 0, -10)).Position)
+	local above = camera:WorldToViewportPoint((frame * CFrame.new(0, 1, -10)).Position)
+
+	local focal = math.abs(above.Y - center.Y) * 10
+
+	if focal < 1 then
+		return viewportSize.X / 2, viewportSize.Y / 2, fallbackFocal
+	end
+
+	return center.X, center.Y, focal
+end
+
+local function espProjectBounds(camera, parts, viewportSize)
+	local inverse = camera.CFrame:Inverse()
+	local centerX, centerY, focal = espProjection(camera, viewportSize)
+
+	local left, top, right, bottom = 0, 0, 0, 0
+	local initialized = false
+
+	for _, part in ipairs(parts) do
+		if part.Parent then
+			local relative = inverse * part.CFrame
+			local half = part.Size * 0.5
+
+			for sx = -1, 1, 2 do
+				for sy = -1, 1, 2 do
+					for sz = -1, 1, 2 do
+						local point = relative
+							* Vector3.new(sx * half.X, sy * half.Y, sz * half.Z)
+
+						local depth = -point.Z
+
+						if depth > 0.05 then
+							local x = centerX + (point.X / depth) * focal
+							local y = centerY - (point.Y / depth) * focal
+
+							if initialized then
+								left = math.min(left, x)
+								right = math.max(right, x)
+								top = math.min(top, y)
+								bottom = math.max(bottom, y)
+							else
+								initialized = true
+								left, right = x, x
+								top, bottom = y, y
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+
+	if not initialized then
+		return nil
+	end
+
+	return left, top, right, bottom
+end
+
+local function espReadNumber(character, humanoid, name)
+	local value = character:GetAttribute(name)
+
+	if type(value) == "number" then
+		return value
+	end
+
+	if humanoid then
+		value = humanoid:GetAttribute(name)
+
+		if type(value) == "number" then
+			return value
+		end
+	end
+
+	local child = character:FindFirstChild(name) or (humanoid and humanoid:FindFirstChild(name))
+
+	if child and (child:IsA("NumberValue") or child:IsA("IntValue")) then
+		return child.Value
+	end
+
+	return nil
+end
+
+local function espCompact(value)
+	if value >= 1e9 then
+		return string.format("%.1fb", value / 1e9)
+	elseif value >= 1e6 then
+		return string.format("%.1fm", value / 1e6)
+	elseif value >= 1e4 then
+		return string.format("%.1fk", value / 1e3)
+	end
+
+	return tostring(math.floor(value))
+end
+
+local function espPlayerFlags(ESP, character, humanoid, config)
+	local flags = {}
+
+	if not config.Flags then
+		return flags
+	end
+
+	local state = humanoid and humanoid:GetState()
+	local jumping = state == Enum.HumanoidStateType.Jumping
+		or state == Enum.HumanoidStateType.Freefall
+	local moving = humanoid and humanoid.MoveDirection.Magnitude > 0.05
+
+	if jumping and moving and config.FlagWalkingJumping then
+		table.insert(flags, "walking & jumping")
+	elseif jumping and config.FlagJumping then
+		table.insert(flags, "jumping")
+	elseif moving and config.FlagWalking then
+		table.insert(flags, "walking")
+	elseif config.FlagIdle then
+		table.insert(flags, "idle")
+	end
+
+	if config.FlagKO then
+		local effects = character:FindFirstChild("BodyEffects")
+		local dead = false
+		local knocked = false
+
+		if effects then
+			local deadValue = effects:FindFirstChild("Dead")
+			dead = deadValue and deadValue:IsA("BoolValue") and deadValue.Value or false
+
+			local knockValue = effects:FindFirstChild("K.O")
+			knocked = knockValue and knockValue:IsA("BoolValue") and knockValue.Value or false
+		end
+
+		if not dead then
+			dead = character:GetAttribute("Dead") == true
+				or (humanoid ~= nil and humanoid.Health <= 0)
+		end
+
+		if not knocked then
+			knocked = character:GetAttribute("Knocked") == true
+		end
+
+		if dead then
+			table.insert(flags, "dead")
+		elseif knocked then
+			table.insert(flags, "K.O")
+		end
+	end
+
+	if config.FlagMoney then
+		local money = espReadNumber(character, humanoid, "Cash")
+			or espReadNumber(character, humanoid, "Money")
+
+		if money then
+			table.insert(flags, "$" .. espCompact(money))
+		end
+	end
+
+	if config.FlagScoped then
+		local scoped = character:GetAttribute("Scoped")
+			or character:GetAttribute("Aiming")
+			or (humanoid and humanoid:GetAttribute("Scoped"))
+
+		if scoped then
+			table.insert(flags, "scoped")
+		end
+	end
+
+	if config.FlagArmor then
+		local armor = ESP:GetArmor(character, humanoid)
+
+		if armor then
+			table.insert(flags, "armor " .. tostring(math.floor(armor)))
+		end
+	end
+
+	return flags
+end
+
+local function createESP(spec)
+	spec = spec or {}
+
+	local ESP = {
+		Config = espConfig(spec.Config),
+		Objects = {},
+		Connections = {},
+		Alive = true,
+	}
+
+	if type(getgenv().AvenirPlayerESPDestroy) == "function" then
+		pcall(getgenv().AvenirPlayerESPDestroy)
+		getgenv().AvenirPlayerESPDestroy = nil
+	end
+
+	local function clearOldGui(parent)
+		if not parent then
+			return
+		end
+
+		for _, child in ipairs(parent:GetChildren()) do
+			if child.Name == "AvenirPlayerESP" then
+				child:Destroy()
+			end
+		end
+	end
+
+	clearOldGui(localPlayer:FindFirstChild("PlayerGui"))
+
+	do
+		local ok, hui = pcall(function()
+			return type(gethui) == "function" and gethui() or nil
+		end)
+
+		if ok then
+			clearOldGui(hui)
+		end
+	end
+
+	local espGui = make("ScreenGui", {
+		Name = "AvenirPlayerESP",
+		ResetOnSpawn = false,
+		IgnoreGuiInset = true,
+		DisplayOrder = 100,
+		ZIndexBehavior = Enum.ZIndexBehavior.Global,
+	}, localPlayer:WaitForChild("PlayerGui"))
+
+	ESP.Gui = espGui
+
+	local canvas = frame(espGui, {
+		Name = "Canvas",
+		Position = UDim2.fromOffset(0, 0),
+		Size = UDim2.fromOffset(1920, 1080),
+		BackgroundTransparency = 1,
+		ZIndex = 1,
+	})
+
+	ESP.Canvas = canvas
+
+	local function track(connection)
+		table.insert(ESP.Connections, connection)
+		return connection
+	end
+
+	function ESP:GetArmor(character, humanoid)
+		local armor = espReadNumber(character, humanoid, "Armor")
+
+		if armor == nil then
+			return nil
+		end
+
+		local maximum = espReadNumber(character, humanoid, "MaxArmor")
+			or self.Config.DefaultMaxArmor
+
+		return armor, maximum
+	end
+
+	local function refreshParts(object)
+		table.clear(object.Parts)
+
+		local character = object.Character
+
+		if not character then
+			return
+		end
+
+		object.Humanoid = character:FindFirstChildOfClass("Humanoid")
+
+		for _, child in ipairs(character:GetChildren()) do
+			if ESP_BODY_PARTS[child.Name] and child:IsA("BasePart") then
+				table.insert(object.Parts, child)
+			end
+		end
+	end
+
+	local function disconnectCharacter(object)
+		for _, connection in ipairs(object.CharacterConnections) do
+			connection:Disconnect()
+		end
+
+		table.clear(object.CharacterConnections)
+		table.clear(object.Parts)
+
+		object.Character = nil
+		object.Humanoid = nil
+	end
+
+	local function bindCharacter(object, character)
+		disconnectCharacter(object)
+
+		if not character then
+			return
+		end
+
+		object.Character = character
+		refreshParts(object)
+
+		track(character.ChildAdded:Connect(function(child)
+			if child:IsA("Humanoid")
+				or (ESP_BODY_PARTS[child.Name] and child:IsA("BasePart")) then
+				refreshParts(object)
+			end
+		end))
+
+		track(character.ChildRemoved:Connect(function(child)
+			if child:IsA("Humanoid")
+				or (ESP_BODY_PARTS[child.Name] and child:IsA("BasePart")) then
+				refreshParts(object)
+			end
+		end))
+	end
+
+	local function createObject(target)
+		if target == localPlayer or ESP.Objects[target] then
+			return
+		end
+
+		local renderer = createESPObject(canvas)
+		renderer.Container.Name = target.Name
+
+		local object = {
+			Player = target,
+			Renderer = renderer,
+			Parts = {},
+			CharacterConnections = {},
+			PlayerConnections = {},
+		}
+
+		ESP.Objects[target] = object
+
+		table.insert(object.PlayerConnections, target.CharacterAdded:Connect(function(character)
+			bindCharacter(object, character)
+		end))
+
+		table.insert(object.PlayerConnections, target.CharacterRemoving:Connect(function(character)
+			if object.Character == character then
+				disconnectCharacter(object)
+			end
+		end))
+
+		if target.Character then
+			bindCharacter(object, target.Character)
+		end
+	end
+
+	local function removeObject(target)
+		local object = ESP.Objects[target]
+
+		if not object then
+			return
+		end
+
+		disconnectCharacter(object)
+
+		for _, connection in ipairs(object.PlayerConnections) do
+			connection:Disconnect()
+		end
+
+		object.Renderer.Container:Destroy()
+		ESP.Objects[target] = nil
+	end
+
+	local function update(dt)
+		local camera = workspace.CurrentCamera
+		local config = ESP.Config
+
+		if not camera then
+			for _, object in pairs(ESP.Objects) do
+				espHide(object.Renderer)
+			end
+
+			return
+		end
+
+		local viewportSize = camera.ViewportSize
+
+		canvas.Position = UDim2.fromOffset(0, 0)
+		canvas.Size = UDim2.fromOffset(viewportSize.X, viewportSize.Y)
+
+		for target, object in pairs(ESP.Objects) do
+			local character = object.Character
+			local humanoid = object.Humanoid
+
+			if not config.Enabled
+				or not character
+				or not character:IsDescendantOf(workspace)
+				or not humanoid
+				or humanoid.Parent ~= character then
+
+				espHide(object.Renderer)
+			else
+				local left, top, right, bottom = espProjectBounds(
+					camera,
+					object.Parts,
+					viewportSize
+				)
+
+				if not left
+					or right < 0
+					or left > viewportSize.X
+					or bottom < 0
+					or top > viewportSize.Y then
+
+					espHide(object.Renderer)
+				else
+					local health = humanoid.MaxHealth > 0
+						and humanoid.Health / humanoid.MaxHealth
+						or 0
+
+					local armor, maximum = ESP:GetArmor(character, humanoid)
+					local root = character:FindFirstChild("HumanoidRootPart")
+					local reference = root and root:IsA("BasePart") and root or object.Parts[1]
+
+					local distance = reference
+						and (reference.Position - camera.CFrame.Position).Magnitude
+						or nil
+
+					local tool = character:FindFirstChildOfClass("Tool")
+
+					espRender(object.Renderer, {
+						Left = left,
+						Top = top,
+						Right = right,
+						Bottom = bottom,
+						Name = target.DisplayName ~= "" and target.DisplayName or target.Name,
+						Health = health,
+						Armor = armor and maximum and maximum > 0 and armor / maximum or nil,
+						Weapon = tool and tool.Name or nil,
+						Distance = distance,
+						Flags = espPlayerFlags(ESP, character, humanoid, config),
+					}, config, dt)
+				end
+			end
+		end
+	end
+
+	for _, target in ipairs(Players:GetPlayers()) do
+		createObject(target)
+	end
+
+	track(Players.PlayerAdded:Connect(createObject))
+	track(Players.PlayerRemoving:Connect(removeObject))
+
+	local elapsed = 0
+
+	track(RunService.RenderStepped:Connect(function(delta)
+		if not ESP.Alive then
+			return
+		end
+
+		elapsed = elapsed + delta
+
+		local hz = math.clamp(tonumber(ESP.Config.Hz) or 75, 1, 240)
+		local interval = 1 / hz
+
+		if elapsed < interval then
+			return
+		end
+
+		local step = elapsed
+		elapsed = elapsed % interval
+
+		update(step)
+	end))
+
+	function ESP:Destroy()
+		if not self.Alive then
+			return
+		end
+
+		self.Alive = false
+
+		for _, connection in ipairs(self.Connections) do
+			connection:Disconnect()
+		end
+
+		table.clear(self.Connections)
+
+		local targets = {}
+
+		for target in pairs(self.Objects) do
+			table.insert(targets, target)
+		end
+
+		for _, target in ipairs(targets) do
+			removeObject(target)
+		end
+
+		espGui:Destroy()
+	end
+
+	getgenv().AvenirPlayerESPDestroy = function()
+		ESP:Destroy()
+	end
+
+	return ESP
+end
+
+
+local function createPreview(parent, spec)
+	spec = spec or {}
+	local config = espConfig(spec.Config)
+	local viewport = make("ViewportFrame", {
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Size = UDim2.fromScale(1, 1),
+		Ambient = Color3.fromRGB(170, 170, 180),
+		LightColor = Color3.new(1, 1, 1),
+		LightDirection = Vector3.new(-1, -1, -1),
+		Active = true,
+	}, parent)
+	local world = make("WorldModel", {}, viewport)
+	local camera = make("Camera", { FieldOfView = 35 }, viewport)
+	viewport.CurrentCamera = camera
+	local overlay = frame(parent, { BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 20 })
+	local renderer = createESPObject(overlay, 21)
+	local preview = { Config = config, Viewport = viewport, Overlay = overlay, Zoom = 1, RotationSpeed = 35, Alive = true }
+	local model, parts, center, distance = nil, {}, Vector3.zero, 10
+	local rotation, elapsed = 0, 0
+	local connections = {}
+
+	local function rebuild(character)
+		if model then model:Destroy() end
+		table.clear(parts)
+		if not character or not character.Parent then espHide(renderer) return end
+		local oldArchivable = character.Archivable
+		character.Archivable = true
+		local ok, clone = pcall(function() return character:Clone() end)
+		character.Archivable = oldArchivable
+		if not ok or not clone then espHide(renderer) return end
+		for _, descendant in ipairs(clone:GetDescendants()) do
+			if descendant:IsA("Script") or descendant:IsA("LocalScript") or descendant:IsA("Tool") or descendant:IsA("BillboardGui") or descendant:IsA("SurfaceGui") then
+				descendant:Destroy()
+			elseif descendant:IsA("BasePart") then
+				descendant.Anchored = true
+				descendant.CanCollide = false
+				descendant.CanTouch = false
+				descendant.CanQuery = false
+				descendant.LocalTransparencyModifier = 0
+			end
+		end
+		clone:PivotTo(CFrame.new())
+		clone.Parent = world
+		model = clone
+		local boxCFrame, boxSize = clone:GetBoundingBox()
+		center = boxCFrame.Position
+		distance = math.max(8, boxSize.Y * 2.3, math.max(boxSize.X, boxSize.Z) * 3)
+		for _, descendant in ipairs(clone:GetDescendants()) do
+			if descendant:IsA("BasePart") and ESP_BODY_PARTS[descendant.Name] then table.insert(parts, descendant) end
+		end
+		rotation = 0
+	end
+
+	local function render(delta)
+		if not model or not model.Parent then espHide(renderer) return end
+		local size = viewport.AbsoluteSize
+		if size.X <= 0 or size.Y <= 0 then return end
+		local focus = center
+		local cameraDistance = distance / math.clamp(preview.Zoom, 0.45, 2.5)
+		camera.CFrame = CFrame.lookAt(focus + Vector3.new(cameraDistance * 0.28, 0, cameraDistance), focus)
+		local left, top, right, bottom = espProjectBounds(camera, parts, size)
+		if not left then espHide(renderer) return end
+		local humanoid = model:FindFirstChildOfClass("Humanoid")
+		local health = humanoid and humanoid.MaxHealth > 0 and humanoid.Health / humanoid.MaxHealth or 1
+		espRender(renderer, {
+			Left = left,
+			Top = top,
+			Right = right,
+			Bottom = bottom,
+			Name = spec.PlayerName or localPlayer.DisplayName,
+			Health = health,
+			Armor = spec.ArmorValue or 0.72,
+			Weapon = spec.Weapon or "weapon",
+			Distance = spec.Distance or 25,
+			Flags = spec.Flags or { "idle" },
+		}, config, delta)
+	end
+
+	function preview:SetOption(key, value)
+		config[key] = value
+	end
+	function preview:SetConfig(values)
+		for key, value in pairs(values or {}) do config[key] = value end
+	end
+	function preview:SetZoom(value) self.Zoom = math.clamp(tonumber(value) or 1, 0.45, 2.5) end
+	function preview:Refresh() rebuild(localPlayer.Character) end
+	function preview:Destroy()
+		self.Alive = false
+		for _, connection in ipairs(connections) do connection:Disconnect() end
+		if parent.Parent then parent:Destroy() end
+	end
+
+	table.insert(connections, localPlayer.CharacterAdded:Connect(function(character) task.defer(rebuild, character) end))
+	table.insert(connections, RunService.RenderStepped:Connect(function(delta)
+		if not preview.Alive then return end
+		rotation = (rotation + preview.RotationSpeed * delta) % 360
+		if model then model:PivotTo(CFrame.new(center) * CFrame.Angles(0, math.rad(rotation), 0) * CFrame.new(-center)) end
+		elapsed = elapsed + delta
+		if elapsed >= 1 / math.clamp(tonumber(config.Hz) or 75, 1, 240) then elapsed = 0; render(delta) end
+	end))
+	rebuild(localPlayer.Character)
+	return preview
+end
+
+getgenv().AvenirPlayerESPPreview = createPreview
+getgenv().AvenirPlayerESP = createESP()
+
+-- Standalone preview test. No loadstring/readfile/dynamic loading is used.
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+local oldGui = playerGui:FindFirstChild("AvenirESPPreviewExample")
+if oldGui then oldGui:Destroy() end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AvenirESPPreviewExample"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 200
+gui.Parent = playerGui
+
+local window = Instance.new("Frame")
+window.Size = UDim2.fromOffset(430, 390)
+window.Position = UDim2.new(0.5, -215, 0.5, -195)
+window.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+window.BorderColor3 = Color3.fromRGB(243, 201, 107)
+window.Active = true
+window.Parent = gui
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, 0, 0, 26)
+title.BackgroundColor3 = Color3.fromRGB(28, 28, 28)
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Text = "Avenir ESP Preview Test"
+title.TextSize = 14
+title.Font = Enum.Font.Code
+title.Parent = window
+
+local previewHolder = Instance.new("Frame")
+previewHolder.Position = UDim2.fromOffset(10, 36)
+previewHolder.Size = UDim2.fromOffset(250, 300)
+previewHolder.BackgroundColor3 = Color3.fromRGB(12, 12, 12)
+previewHolder.BorderColor3 = Color3.fromRGB(70, 70, 70)
+previewHolder.ClipsDescendants = true
+previewHolder.Parent = window
+
+local preview = getgenv().AvenirPlayerESPPreview(previewHolder, {
+	Height = 300,
+	PlayerName = player.DisplayName ~= "" and player.DisplayName or player.Name,
+	Weapon = "weapon",
+	Distance = 25,
+	Flags = { "idle" },
+})
+
+local controls = Instance.new("Frame")
+controls.Position = UDim2.fromOffset(270, 36)
+controls.Size = UDim2.fromOffset(150, 300)
+controls.BackgroundTransparency = 1
+controls.Parent = window
+
+local function button(text, y, callback)
+	local b = Instance.new("TextButton")
+	b.Position = UDim2.fromOffset(0, y)
+	b.Size = UDim2.fromOffset(145, 24)
+	b.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+	b.BorderColor3 = Color3.fromRGB(70, 70, 70)
+	b.TextColor3 = Color3.new(1, 1, 1)
+	b.TextSize = 12
+	b.Font = Enum.Font.Code
+	b.Text = text
+	b.Parent = controls
+	b.Activated:Connect(callback)
+	return b
+end
+
+local function toggle(text, key, y)
+	local enabled = preview.Config[key] ~= false
+	local b
+	local function update()
+		b.Text = text .. ": " .. (enabled and "ON" or "OFF")
+		preview:SetOption(key, enabled)
+	end
+	b = button("", y, function()
+		enabled = not enabled
+		update()
+	end)
+	update()
+end
+
+toggle("ESP", "Enabled", 0)
+toggle("Box", "Box", 30)
+toggle("Name", "Name", 60)
+toggle("Health", "Health", 90)
+toggle("Armor", "Armor", 120)
+toggle("Weapon", "Weapon", 150)
+toggle("Distance", "Distance", 180)
+button("Zoom In", 220, function() preview:SetZoom((preview.Zoom or 1) + 0.15) end)
+button("Zoom Out", 250, function() preview:SetZoom((preview.Zoom or 1) - 0.15) end)
+button("Refresh Character", 280, function() preview:Refresh() end)
+
+local dragging = false
+local dragStart
+local startPosition
+
+title.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPosition = window.Position
+	end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local delta = input.Position - dragStart
+		window.Position = UDim2.new(
+			startPosition.X.Scale,
+			startPosition.X.Offset + delta.X,
+			startPosition.Y.Scale,
+			startPosition.Y.Offset + delta.Y
+		)
+	end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+getgenv().AvenirESPPreviewExample = {
+	Gui = gui,
+	Preview = preview,
+	Destroy = function()
+		if preview then preview:Destroy() end
+		if gui.Parent then gui:Destroy() end
+	end,
+}
