@@ -111,6 +111,25 @@ local Library = {
 	ScreenGui = ScreenGui,
 }
 
+local BlurRestoreToken = 0
+
+local function PauseMenuBlurDuringInteraction()
+	local MenuBlur = Lighting and Lighting:FindFirstChild("MenuBlur")
+	if not MenuBlur or not MenuBlur.Enabled then
+		return
+	end
+
+	MenuBlur.Enabled = false
+	BlurRestoreToken = BlurRestoreToken + 1
+	local Token = BlurRestoreToken
+
+	task.delay(0.15, function()
+		if Token == BlurRestoreToken and MenuBlur.Parent and getgenv().MenuBlurEnabled == true then
+			MenuBlur.Enabled = true
+		end
+	end)
+end
+
 local RainbowStep = 0
 local Hue = 0
 Library.CurrentRainbowHue = 0
@@ -191,6 +210,7 @@ function Library:Create(Class, Properties)
 		_Instance.ScrollBarImageTransparency = 1
 		_Instance.TopImage = ""
 		_Instance.BottomImage = ""
+		_Instance:GetPropertyChangedSignal("CanvasPosition"):Connect(PauseMenuBlurDuringInteraction)
 	end
 
 	return _Instance
@@ -257,6 +277,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 		end
 
 		Dragging = true
+		PauseMenuBlurDuringInteraction()
 		Offset = ObjPos
 		StartInputPosition = Input.Position
 		StartInstancePosition = Instance.Position
@@ -306,6 +327,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 		end
 
 		PendingInputPosition = Input.Position
+		PauseMenuBlurDuringInteraction()
 	end)
 
 	InputService.InputEnded:Connect(function(Input)
@@ -3238,6 +3260,7 @@ do
 
 		local function UpdateRow(Row)
 			local Selected = IsSelected(Row.Value)
+			Row.SelectedLine.Visible = Selected
 			Row.Button.TextColor3 = Selected and Library.AccentColor
 				or Row.Hovered and Library.FontColor
 				or Color3.fromRGB(190, 190, 190)
@@ -3275,7 +3298,24 @@ do
 					})
 					Library:AddToRegistry(RowFrame, { TextColor3 = "FontColor" })
 
-					local Row = { Value = Value, Button = RowFrame, Frame = RowFrame, Hovered = false }
+					local SelectedLine = Library:Create("Frame", {
+						BackgroundColor3 = Library.AccentColor,
+						BorderSizePixel = 0,
+						Position = UDim2.fromOffset(-4, 5),
+						Size = UDim2.fromOffset(2, 14),
+						Visible = false,
+						ZIndex = 9,
+						Parent = RowFrame,
+					})
+					Library:AddToRegistry(SelectedLine, { BackgroundColor3 = "AccentColor" })
+
+					local Row = {
+						Value = Value,
+						Button = RowFrame,
+						Frame = RowFrame,
+						SelectedLine = SelectedLine,
+						Hovered = false,
+					}
 					Rows[#Rows + 1] = Row
 					local function SelectRow(Input)
 						if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
