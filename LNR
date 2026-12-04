@@ -243,6 +243,8 @@ function Library:MakeDraggable(Instance, Cutoff)
 	local PendingInputPosition = nil
 	local DragRenderConnection = nil
 	local LastAppliedDragPosition = nil
+	local LastDragUpdate = 0
+	local DragUpdateInterval = 1 / 30
 
 	Instance.InputBegan:Connect(function(Input)
 		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -260,6 +262,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 		StartInstancePosition = Instance.Position
 		PendingInputPosition = Input.Position
 		LastAppliedDragPosition = Instance.Position
+		LastDragUpdate = 0
 
 		if DragRenderConnection then
 			DragRenderConnection:Disconnect()
@@ -269,6 +272,15 @@ function Library:MakeDraggable(Instance, Cutoff)
 			if not Dragging or not PendingInputPosition then
 				return
 			end
+
+			-- Moving a large UI tree forces every descendant to recalculate its
+			-- absolute position. Limit that work to 30 updates per second so
+			-- dragging does not starve the game's render thread.
+			local Now = os.clock()
+			if Now - LastDragUpdate < DragUpdateInterval then
+				return
+			end
+			LastDragUpdate = Now
 
 			local Delta = PendingInputPosition - StartInputPosition
 			if math.abs(Delta.X) < 1 and math.abs(Delta.Y) < 1 then
@@ -3254,7 +3266,7 @@ do
 						AutoButtonColor = false,
 						Text = Text,
 						TextColor3 = Library.DisabledColor,
-						TextSize = 14,
+						TextSize = 12,
 						TextXAlignment = Enum.TextXAlignment.Left,
 						TextTruncate = Enum.TextTruncate.AtEnd,
 						FontFace = Library.FontFace,
