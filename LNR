@@ -3133,7 +3133,7 @@ do
 		local SearchOuter = Library:Create("Frame", {
 			BackgroundColor3 = Color3.new(0, 0, 0),
 			BorderColor3 = Color3.new(0, 0, 0),
-			Size = UDim2.new(1, -4, 0, 20),
+			Size = UDim2.new(1, -4, 0, 22),
 			ZIndex = 5,
 			Parent = Container,
 		})
@@ -3156,8 +3156,8 @@ do
 
 		local SearchBox = Library:Create("TextBox", {
 			BackgroundTransparency = 1,
-			Position = UDim2.new(0, 6, 0, 1),
-			Size = UDim2.new(1, -12, 1, -2),
+			Position = UDim2.new(0, 8, 0, 1),
+			Size = UDim2.new(1, -16, 1, -2),
 			ClearTextOnFocus = false,
 			PlaceholderText = Info.Placeholder or "Search...",
 			PlaceholderColor3 = Color3.fromRGB(190, 190, 190),
@@ -3172,17 +3172,8 @@ do
 		Library:ApplyTextStroke(SearchBox)
 		Library:AddToRegistry(SearchBox, { TextColor3 = "FontColor" })
 
-		Library:Create("UIGradient", {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(205, 205, 205)),
-			}),
-			Rotation = 90,
-			Parent = SearchInner,
-		})
-
 		-- Keep the search field visually separated from the scrolling panel.
-		Groupbox:AddBlank(3)
+		Groupbox:AddBlank(4)
 
 		local ListOuter = Library:Create("Frame", {
 			BackgroundColor3 = Color3.new(0, 0, 0),
@@ -3207,15 +3198,6 @@ do
 		Library:AddToRegistry(ListInner, {
 			BackgroundColor3 = "MainColor",
 			BorderColor3 = "OutlineColor",
-		})
-
-		Library:Create("UIGradient", {
-			Color = ColorSequence.new({
-				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-				ColorSequenceKeypoint.new(1, Color3.fromRGB(225, 225, 225)),
-			}),
-			Rotation = 90,
-			Parent = ListInner,
 		})
 
 		local Scrolling = Library:Create("ScrollingFrame", {
@@ -3244,10 +3226,9 @@ do
 
 		local function UpdateRow(Row)
 			local Selected = IsSelected(Row.Value)
-			Row.SelectedLine.Visible = Selected
 			Row.Button.TextColor3 = Selected and Library.AccentColor
 				or Row.Hovered and Library.FontColor
-				or Library.DisabledColor
+				or Color3.fromRGB(190, 190, 190)
 		end
 
 		local function RefreshRows()
@@ -3267,13 +3248,13 @@ do
 						Name = "SearchRow" .. Count,
 						BackgroundTransparency = 1,
 						BorderSizePixel = 0,
-						Size = UDim2.new(1, -4, 0, 20),
-						Position = UDim2.fromOffset(1, 4 + (Count - 1) * 24),
+						Size = UDim2.new(1, -12, 0, 24),
+						Position = UDim2.fromOffset(7, 2 + (Count - 1) * 24),
 						Active = true,
 						AutoButtonColor = false,
 						Text = Text,
 						TextColor3 = Library.DisabledColor,
-						TextSize = 16,
+						TextSize = 14,
 						TextXAlignment = Enum.TextXAlignment.Left,
 						TextTruncate = Enum.TextTruncate.AtEnd,
 						FontFace = Library.FontFace,
@@ -3282,18 +3263,7 @@ do
 					})
 					Library:AddToRegistry(RowFrame, { TextColor3 = "FontColor" })
 
-					local SelectedLine = Library:Create("Frame", {
-						BackgroundColor3 = Library.AccentColor,
-						BorderSizePixel = 0,
-						Position = UDim2.new(1, -2, 0, 3),
-						Size = UDim2.new(0, 2, 1, -6),
-						Visible = false,
-						ZIndex = 10,
-						Parent = RowFrame,
-					})
-					Library:AddToRegistry(SelectedLine, { BackgroundColor3 = "AccentColor" })
-
-					local Row = { Value = Value, Button = RowFrame, Frame = RowFrame, SelectedLine = SelectedLine, Hovered = false }
+					local Row = { Value = Value, Button = RowFrame, Frame = RowFrame, Hovered = false }
 					Rows[#Rows + 1] = Row
 					local function SelectRow(Input)
 						if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
