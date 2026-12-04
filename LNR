@@ -240,6 +240,9 @@ function Library:MakeDraggable(Instance, Cutoff)
 	local Offset = Vector2.zero
 	local StartInputPosition = Vector2.zero
 	local StartInstancePosition = UDim2.fromOffset(0, 0)
+	local PendingInputPosition = nil
+	local DragRenderConnection = nil
+	local LastAppliedDragPosition = nil
 
 	Instance.InputBegan:Connect(function(Input)
 		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -255,6 +258,34 @@ function Library:MakeDraggable(Instance, Cutoff)
 		Offset = ObjPos
 		StartInputPosition = Input.Position
 		StartInstancePosition = Instance.Position
+		PendingInputPosition = Input.Position
+		LastAppliedDragPosition = Instance.Position
+
+		if DragRenderConnection then
+			DragRenderConnection:Disconnect()
+		end
+
+		DragRenderConnection = RenderStepped:Connect(function()
+			if not Dragging or not PendingInputPosition then
+				return
+			end
+
+			local Delta = PendingInputPosition - StartInputPosition
+			if math.abs(Delta.X) < 1 and math.abs(Delta.Y) < 1 then
+				return
+			end
+
+			local NextPosition = UDim2.new(
+				StartInstancePosition.X.Scale,
+				StartInstancePosition.X.Offset + Delta.X,
+				StartInstancePosition.Y.Scale,
+				StartInstancePosition.Y.Offset + Delta.Y
+			)
+			if NextPosition ~= LastAppliedDragPosition then
+				LastAppliedDragPosition = NextPosition
+				Instance.Position = NextPosition
+			end
+		end)
 	end)
 
 	InputService.InputChanged:Connect(function(Input)
@@ -262,22 +293,18 @@ function Library:MakeDraggable(Instance, Cutoff)
 			return
 		end
 
-		local Delta = Input.Position - StartInputPosition
-		if math.abs(Delta.X) < 1 and math.abs(Delta.Y) < 1 then
-			return
-		end
-
-		Instance.Position = UDim2.new(
-			StartInstancePosition.X.Scale,
-			StartInstancePosition.X.Offset + Delta.X,
-			StartInstancePosition.Y.Scale,
-			StartInstancePosition.Y.Offset + Delta.Y
-		)
+		PendingInputPosition = Input.Position
 	end)
 
 	InputService.InputEnded:Connect(function(Input)
 		if Input.UserInputType == Enum.UserInputType.MouseButton1 then
 			Dragging = false
+			PendingInputPosition = nil
+			LastAppliedDragPosition = nil
+			if DragRenderConnection then
+				DragRenderConnection:Disconnect()
+				DragRenderConnection = nil
+			end
 		end
 	end)
 end
@@ -3091,7 +3118,9 @@ do
 		local SearchList = {
 			Values = Values,
 			Value = Info.Multi and {} or nil,
-			Multi = Info.Multi == true,
+			Multi = Info.Multi == true
+				or Info.Multiple == true
+				or Info.SelectionMode == "Multiple",
 			AllowNull = Info.AllowNull ~= false,
 			Type = "Dropdown",
 			Callback = Info.Callback or function(Value) end,
@@ -3152,6 +3181,9 @@ do
 			Parent = SearchInner,
 		})
 
+		-- Keep the search field visually separated from the scrolling panel.
+		Groupbox:AddBlank(3)
+
 		local ListOuter = Library:Create("Frame", {
 			BackgroundColor3 = Color3.new(0, 0, 0),
 			BorderColor3 = Color3.new(0, 0, 0),
@@ -3200,21 +3232,6 @@ do
 			Parent = ListInner,
 		})
 
-		local Layout = Library:Create("UIListLayout", {
-			Padding = UDim.new(0, 1),
-			FillDirection = Enum.FillDirection.Vertical,
-			SortOrder = Enum.SortOrder.LayoutOrder,
-			Parent = Scrolling,
-		})
-
-		Library:Create("UIPadding", {
-			PaddingTop = UDim.new(0, 2),
-			PaddingBottom = UDim.new(0, 2),
-			PaddingLeft = UDim.new(0, 2),
-			PaddingRight = UDim.new(0, 2),
-			Parent = Scrolling,
-		})
-
 		local Rows = {}
 		local SearchQuery = ""
 
@@ -3227,26 +3244,10 @@ do
 
 		local function UpdateRow(Row)
 			local Selected = IsSelected(Row.Value)
-			Row.Marker.Text = Selected and "✓" or ""
-			Row.Marker.TextColor3 = Library.AccentColor
-			Row.Marker.Visible = Selected
-			Row.Notch.Visible = Selected
-			Row.Label.TextColor3 = Selected and Library.AccentColor
+			Row.SelectedLine.Visible = Selected
+			Row.Button.TextColor3 = Selected and Library.AccentColor
 				or Row.Hovered and Library.FontColor
 				or Library.DisabledColor
-			Row.Frame.BackgroundColor3 = Row.Hovered and Library.MainColor
-				or Selected and Library:GetDarkerColor(Library.MainColor)
-				or Library.BackgroundColor
-
-			local MarkerRegistry = Library.RegistryMap[Row.Marker]
-			if MarkerRegistry then
-				MarkerRegistry.Properties.TextColor3 = "AccentColor"
-			end
-
-			local LabelRegistry = Library.RegistryMap[Row.Label]
-			if LabelRegistry then
-				LabelRegistry.Properties.TextColor3 = Selected and "AccentColor" or "FontColor"
-			end
 		end
 
 		local function RefreshRows()
@@ -3262,59 +3263,37 @@ do
 				local Text = tostring(Value)
 				if SearchQuery == "" or string.find(string.lower(Text), SearchQuery, 1, true) then
 					Count = Count + 1
-					local RowFrame = Library:Create("Frame", {
-						BackgroundColor3 = Library.BackgroundColor,
-						BorderColor3 = Library.OutlineColor,
-						BorderMode = Enum.BorderMode.Inset,
-						Size = UDim2.new(1, -4, 0, 22),
-						LayoutOrder = Index,
+					local RowFrame = Library:Create("TextButton", {
+						Name = "SearchRow" .. Count,
+						BackgroundTransparency = 1,
+						BorderSizePixel = 0,
+						Size = UDim2.new(1, -4, 0, 20),
+						Position = UDim2.fromOffset(1, 4 + (Count - 1) * 24),
 						Active = true,
+						AutoButtonColor = false,
+						Text = Text,
+						TextColor3 = Library.DisabledColor,
+						TextSize = 16,
+						TextXAlignment = Enum.TextXAlignment.Left,
+						TextTruncate = Enum.TextTruncate.AtEnd,
+						FontFace = Library.FontFace,
 						ZIndex = 8,
 						Parent = Scrolling,
 					})
-					Library:AddToRegistry(RowFrame, {
-						BackgroundColor3 = "MainColor",
-						BorderColor3 = "OutlineColor",
-					})
-					Library:OnHighlight(
-						RowFrame,
-						RowFrame,
-						{ BorderColor3 = "AccentColor" },
-						{ BorderColor3 = "OutlineColor" }
-					)
+					Library:AddToRegistry(RowFrame, { TextColor3 = "FontColor" })
 
-					local Notch = Library:Create("Frame", {
+					local SelectedLine = Library:Create("Frame", {
 						BackgroundColor3 = Library.AccentColor,
 						BorderSizePixel = 0,
-						Size = UDim2.new(0, 2, 1, 0),
+						Position = UDim2.new(1, -2, 0, 3),
+						Size = UDim2.new(0, 2, 1, -6),
 						Visible = false,
 						ZIndex = 10,
 						Parent = RowFrame,
 					})
-					Library:AddToRegistry(Notch, { BackgroundColor3 = "AccentColor" })
+					Library:AddToRegistry(SelectedLine, { BackgroundColor3 = "AccentColor" })
 
-					local Marker = Library:CreateLabel({
-						Position = UDim2.fromOffset(7, 0),
-						Size = UDim2.fromOffset(14, 22),
-						Text = "",
-						TextSize = 11,
-						TextXAlignment = Enum.TextXAlignment.Center,
-						Visible = false,
-						ZIndex = 9,
-						Parent = RowFrame,
-					})
-					local Label = Library:CreateLabel({
-						Position = UDim2.fromOffset(27, 0),
-						Size = UDim2.new(1, -34, 1, 0),
-						Text = Text,
-						TextSize = 12,
-						TextXAlignment = Enum.TextXAlignment.Left,
-						TextTruncate = Enum.TextTruncate.AtEnd,
-						ZIndex = 9,
-						Parent = RowFrame,
-					})
-
-					local Row = { Value = Value, Frame = RowFrame, Marker = Marker, Notch = Notch, Label = Label, Hovered = false }
+					local Row = { Value = Value, Button = RowFrame, Frame = RowFrame, SelectedLine = SelectedLine, Hovered = false }
 					Rows[#Rows + 1] = Row
 					local function SelectRow(Input)
 						if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -3353,7 +3332,9 @@ do
 						Row.Hovered = false
 						UpdateRow(Row)
 					end)
-					RowFrame.InputBegan:Connect(SelectRow)
+					RowFrame.Activated:Connect(function()
+						SelectRow({UserInputType = Enum.UserInputType.MouseButton1})
+					end)
 
 					UpdateRow(Row)
 				end
@@ -3372,7 +3353,7 @@ do
 				EmptyLabel.LayoutOrder = 1
 			end
 
-			Scrolling.CanvasSize = UDim2.fromOffset(0, math.max(1, Count * 23 + 4))
+			Scrolling.CanvasSize = UDim2.fromOffset(0, math.max(1, Count * 24 + 8))
 			Scrolling.CanvasPosition = Vector2.zero
 		end
 
