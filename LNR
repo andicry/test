@@ -2835,14 +2835,25 @@ do
 			if not ListOuter.Visible then
 				return
 			end
-			ListOuter.Position = UDim2.fromOffset(
-				DropdownOuter.AbsolutePosition.X,
-				DropdownOuter.AbsolutePosition.Y + DropdownOuter.Size.Y.Offset + 1
-			)
+			local x = DropdownOuter.AbsolutePosition.X
+			local y = DropdownOuter.AbsolutePosition.Y + DropdownOuter.AbsoluteSize.Y + 1
+			if IsMobile then
+				local viewport = ScreenGui.AbsoluteSize
+				x = math.clamp(x, 0, math.max(0, viewport.X - ListOuter.AbsoluteSize.X))
+				if y + ListOuter.AbsoluteSize.Y > viewport.Y then
+					y = DropdownOuter.AbsolutePosition.Y - ListOuter.AbsoluteSize.Y - 1
+				end
+				y = math.clamp(y, 0, math.max(0, viewport.Y - ListOuter.AbsoluteSize.Y))
+			end
+			ListOuter.Position = UDim2.fromOffset(x, y)
 		end
 
 		local function RecalculateListSize(YSize)
-			ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, YSize or (MAX_DROPDOWN_ITEMS * 20 + 2))
+			local height = YSize or (MAX_DROPDOWN_ITEMS * 20 + 2)
+			if IsMobile then
+				height = math.min(height, math.max(80, ScreenGui.AbsoluteSize.Y * 0.45))
+			end
+			ListOuter.Size = UDim2.fromOffset(DropdownOuter.AbsoluteSize.X, height)
 		end
 
 		RecalculateListPosition()
@@ -3627,6 +3638,10 @@ do
 		assert(type(getgenv().AvenirPlayerESPPreview) == "function", "AvenirPlayerESPPreview is not loaded")
 		local Groupbox = self
 		local Height = math.max(160, tonumber(Info.Height) or 250)
+		if IsMobile then
+			-- Keep the avatar panel inside a landscape phone's short tab column.
+			Height = math.min(Height, math.max(160, ScreenGui.AbsoluteSize.Y - 125))
+		end
 		local Holder = Library:Create("Frame", {
 			BackgroundColor3 = Library.MainColor,
 			BorderColor3 = Library.OutlineColor,
@@ -4136,21 +4151,19 @@ function Library:CreateWindow(...)
 	if IsMobile then
 		Library.MobileWindow = Outer
 		Library.MobileLocked = false
-		-- Roblox's GUI viewport is already expressed in device-independent UI
-		-- pixels. Fit the original 550x600 layout instead of guessing a phone DPI.
-		local mobileScale = Library:Create("UIScale", { Parent = Outer })
+		-- Use real GUI pixels on phones. Scaling the entire desktop window makes
+		-- text tiny and breaks viewport/ESP overlay coordinate alignment.
 		Outer.AnchorPoint = Vector2.new(0.5, 0.5)
 		Outer.Position = UDim2.fromScale(0.5, 0.5)
-		local function updateMobileScale()
+		local function updateMobileSize()
 			local viewport = ScreenGui.AbsoluteSize
-			mobileScale.Scale = math.clamp(math.min(
-				(viewport.X - 24) / Config.Size.X.Offset,
-				(viewport.Y - 96) / Config.Size.Y.Offset,
-				1
-			), 0.35, 1)
+			Outer.Size = UDim2.fromOffset(
+				math.min(680, math.max(240, viewport.X - 24)),
+				math.min(500, math.max(210, viewport.Y - 16))
+			)
 		end
-		updateMobileScale()
-		Library:GiveSignal(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateMobileScale))
+		updateMobileSize()
+		Library:GiveSignal(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateMobileSize))
 	end
 
 	Library:MakeDraggable(Outer, 25)
@@ -4351,7 +4364,7 @@ function Library:CreateWindow(...)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Position = UDim2.new(0, 8 - 1, 0, 8 - 1),
-			Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2),
+			Size = UDim2.new(0.5, -12 + 2, 1, -12),
 			CanvasSize = UDim2.new(0, 0, 0, 0),
 			BottomImage = "",
 			TopImage = "",
@@ -4364,7 +4377,7 @@ function Library:CreateWindow(...)
 			BackgroundTransparency = 1,
 			BorderSizePixel = 0,
 			Position = UDim2.new(0.5, 4 + 1, 0, 8 - 1),
-			Size = UDim2.new(0.5, -12 + 2, 0, 507 + 2),
+			Size = UDim2.new(0.5, -12 + 2, 1, -12),
 			CanvasSize = UDim2.new(0, 0, 0, 0),
 			BottomImage = "",
 			TopImage = "",
@@ -5060,4 +5073,3 @@ Players.PlayerRemoving:Connect(OnPlayerChange)
 
 getgenv().Library = Library
 return Library
-
