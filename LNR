@@ -9,52 +9,28 @@ local function safeCustomAsset(path)
 	return ok and asset or nil
 end
 
-local function safeWriteFile(path, data)
-	if type(writefile) ~= "function" then
-		return false
-	end
-
-	return pcall(writefile, path, data)
-end
-
-local function safeHttpGet(url)
-	local ok, result = pcall(game.HttpGet, game, url)
-	return ok and type(result) == "string" and result or nil
-end
-
-local fontAsset
-local fontDescriptor
-local fontData = safeHttpGet("https://github.com/sametexe001/luas/raw/refs/heads/main/fonts/windows-xp-tahoma.ttf")
-
-if fontData then
-	safeWriteFile("Tahoma.ttf", fontData)
-	fontAsset = safeCustomAsset("Tahoma.ttf")
-end
-
-if fontAsset then
-	fontDescriptor = game:GetService("HttpService"):JSONEncode({
-		name = "Tahoma",
-		faces = {
-			{
-				name = "Regular",
-				weight = 400,
-				style = "normal",
-				assetId = fontAsset,
-			},
-		},
-	})
-	safeWriteFile("Tahoma.font", fontDescriptor)
-end
-
+-- Keep the original Tahoma face. At 12px its thin strokes are antialiased
+-- heavily; render the same font at 13px instead (see Library:Create).
 local loadedFontFace = Font.fromEnum(Enum.Font.Code)
-if fontAsset then
-	local fontFamilyAsset = safeCustomAsset("Tahoma.font")
-	if fontFamilyAsset then
-		local ok, result = pcall(Font.new, fontFamilyAsset, Enum.FontWeight.Regular)
-		if ok then
-			loadedFontFace = result
-		end
-	end
+local fontData
+local ok, result = pcall(game.HttpGet, game,
+	"https://github.com/sametexe001/luas/raw/refs/heads/main/fonts/windows-xp-tahoma.ttf")
+if ok and type(result) == "string" and type(writefile) == "function" then
+	fontData = result
+	pcall(writefile, "Tahoma.ttf", fontData)
+end
+local fontAsset = fontData and safeCustomAsset("Tahoma.ttf")
+if fontAsset and type(writefile) == "function" then
+	local descriptor = game:GetService("HttpService"):JSONEncode({
+		name = "Tahoma",
+		faces = { { name = "Regular", weight = 400, style = "normal", assetId = fontAsset } },
+	})
+	pcall(writefile, "Tahoma.font", descriptor)
+end
+local fontFamilyAsset = fontAsset and safeCustomAsset("Tahoma.font")
+if fontFamilyAsset then
+	local valid, face = pcall(Font.new, fontFamilyAsset, Enum.FontWeight.Regular)
+	if valid then loadedFontFace = face end
 end
 
 local InputService = game:GetService("UserInputService")
@@ -67,6 +43,11 @@ local RunService = game:GetService("RunService")
 local RenderStepped = RunService.RenderStepped
 local LocalPlayer = Players.LocalPlayer
 local Mouse = LocalPlayer:GetMouse()
+local IsMobile = (InputService.TouchEnabled and not InputService.MouseEnabled)
+	or getgenv().AvenirForceMobilePreview == true
+local function IsPrimaryInput(Input)
+	return Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch
+end
 
 local ProtectGui = protectgui or (syn and syn.protect_gui) or function() end
 
@@ -79,7 +60,7 @@ ScreenGui.Parent = CoreGui
 local Toggles = {}
 local Options = {}
 
-getgenv().GlobalFont = "Tahoma.font"
+getgenv().GlobalFont = fontFamilyAsset and "Tahoma.font" or loadedFontFace.Family
 getgenv().Toggles = Toggles
 getgenv().Options = Options
 
@@ -99,7 +80,7 @@ local Library = {
 
 	Black = Color3.new(0, 0, 0),
 	FontFace = loadedFontFace,
-	Font = Enum.Font.Code, --// For text bounds size n shit
+	Font = Enum.Font.Code, -- legacy fallback; text objects use FontFace
 	EnableTextStrokes = false,
 
 	AllowRiskyFeatures = false,
@@ -178,9 +159,18 @@ function Library:Create(Class, Properties)
 	if type(Class) == "string" then
 		_Instance = Instance.new(Class)
 	end
+	local isText = _Instance:IsA("TextLabel") or _Instance:IsA("TextBox") or _Instance:IsA("TextButton")
 
 	for Property, Value in next, Properties do
+		if Property == "TextSize" and Value == 12 and isText then
+			Value = 13
+		end
 		_Instance[Property] = Value
+	end
+	-- Property iteration is unordered: setting Font after FontFace resets the
+	-- custom face. Always apply the requested Tahoma face last.
+	if Properties.FontFace and isText then
+		_Instance.FontFace = Properties.FontFace
 	end
 
 	if _Instance:IsA("ScrollingFrame") then
@@ -216,7 +206,7 @@ function Library:CreateLabel(Properties, IsHud)
 		Font = Library.Font,
 		FontFace = Library.FontFace,
 		TextColor3 = Library.FontColor,
-		TextSize = 12,
+		TextSize = 13,
 		TextStrokeTransparency = 0,
 	})
 
@@ -240,9 +230,13 @@ function Library:MakeDraggable(Instance, Cutoff)
 	local PendingInputPosition = nil
 	local DragRenderConnection = nil
 	local LastAppliedDragPosition = nil
+	local DragInput = nil
 
 	Instance.InputBegan:Connect(function(Input)
-		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 and Input.UserInputType ~= Enum.UserInputType.Touch then
+			return
+		end
+		if Library.MobileLocked and Instance == Library.MobileWindow then
 			return
 		end
 
@@ -252,6 +246,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 		end
 
 		Dragging = true
+		DragInput = Input
 		StartInputPosition = Input.Position
 		StartInstancePosition = Instance.Position
 		PendingInputPosition = Input.Position
@@ -285,7 +280,7 @@ function Library:MakeDraggable(Instance, Cutoff)
 	end)
 
 	InputService.InputChanged:Connect(function(Input)
-		if not Dragging or Input.UserInputType ~= Enum.UserInputType.MouseMovement then
+		if not Dragging or (Input.UserInputType ~= Enum.UserInputType.MouseMovement and Input ~= DragInput) then
 			return
 		end
 
@@ -293,8 +288,10 @@ function Library:MakeDraggable(Instance, Cutoff)
 	end)
 
 	InputService.InputEnded:Connect(function(Input)
-		if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+		if Input == DragInput or (DragInput and DragInput.UserInputType == Enum.UserInputType.MouseButton1
+			and Input.UserInputType == Enum.UserInputType.MouseButton1) then
 			Dragging = false
+			DragInput = nil
 			PendingInputPosition = nil
 			LastAppliedDragPosition = nil
 			if DragRenderConnection then
@@ -431,8 +428,8 @@ function Library:GetTextBounds(Text, FontFace, Size, Resolution)
 	local Params = Instance.new("GetTextBoundsParams")
 	Params.Text = Text
 	Params.Font = FontFace -- e.g. Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular)
-	Params.Size = Size
-	Params.Width = math.huge
+	Params.Size = Size == 12 and 13 or Size
+	Params.Width = Resolution and Resolution.X or math.huge
 
 	local Bounds = TextService:GetTextBoundsAsync(Params)
 	return Bounds.X, Bounds.Y
@@ -1337,9 +1334,15 @@ do
 				local Key = KeyPicker.Value
 
 				if Key == "MB1" or Key == "MB2" then
+					if InputService:GetFocusedTextBox() then
+						return false
+					end
 					return Key == "MB1" and InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
 						or Key == "MB2" and InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
 				else
+					if InputService:GetFocusedTextBox() then
+						return false
+					end
 					return InputService:IsKeyDown(Enum.KeyCode[KeyPicker.Value])
 				end
 			else
@@ -1434,7 +1437,11 @@ do
 				wait(0.2)
 
 				local Event
-				Event = InputService.InputBegan:Connect(function(Input)
+				Event = InputService.InputBegan:Connect(function(Input, Processed)
+					if Input.UserInputType == Enum.UserInputType.Keyboard
+						and (Processed or InputService:GetFocusedTextBox()) then
+						return
+					end
 					local Key
 
 					if Input.UserInputType == Enum.UserInputType.Keyboard then
@@ -1445,6 +1452,7 @@ do
 						Key = "MB2"
 					end
 
+					if not Key then return end
 					Break = true
 					Picking = false
 
@@ -1467,12 +1475,12 @@ do
 			end
 		end)
 
-		Library:GiveSignal(InputService.InputBegan:Connect(function(Input)
+		Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
 			if not Picking then
 				if KeyPicker.Mode == "Toggle" then
 					local Key = KeyPicker.Value
 
-					if Key == "MB1" or Key == "MB2" then
+					if not InputService:GetFocusedTextBox() and (Key == "MB1" or Key == "MB2") then
 						if
 							Key == "MB1" and Input.UserInputType == Enum.UserInputType.MouseButton1
 							or Key == "MB2" and Input.UserInputType == Enum.UserInputType.MouseButton2
@@ -1480,7 +1488,8 @@ do
 							KeyPicker.Toggled = not KeyPicker.Toggled
 							KeyPicker:DoClick()
 						end
-					elseif Input.UserInputType == Enum.UserInputType.Keyboard then
+					elseif not InputService:GetFocusedTextBox()
+						and Input.UserInputType == Enum.UserInputType.Keyboard and not Processed then
 						if Input.KeyCode.Name == Key then
 							KeyPicker.Toggled = not KeyPicker.Toggled
 							KeyPicker:DoClick()
@@ -1700,7 +1709,7 @@ do
 					return false
 				end
 
-				if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+				if not IsPrimaryInput(Input) then
 					return false
 				end
 
@@ -2136,7 +2145,7 @@ do
 		end
 
 		ToggleRegion.InputBegan:Connect(function(Input)
-			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+			if IsPrimaryInput(Input) and not Library:MouseIsOverOpenedFrame() then
 				if not Toggle.Risky then
 					Toggle:SetValue(not Toggle.Value) -- Why was it not like this from the start?
 					Library:AttemptSave()
@@ -2381,13 +2390,22 @@ do
 		end
 
 		SliderInner.InputBegan:Connect(function(Input)
-			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
-				local mPos = Mouse.X
+			if IsPrimaryInput(Input) and not Library:MouseIsOverOpenedFrame() then
+				local mPos = Input.UserInputType == Enum.UserInputType.Touch and Input.Position.X or Mouse.X
 				local gPos = Fill.Size.X.Offset
 				local Diff = mPos - (Fill.AbsolutePosition.X + gPos)
 
-				while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-					local nMPos = Mouse.X
+				local touchActive = true
+				local touchConnection
+				if Input.UserInputType == Enum.UserInputType.Touch then
+					touchConnection = InputService.InputEnded:Connect(function(ended)
+						if ended == Input then touchActive = false end
+					end)
+				end
+				while Input.UserInputType == Enum.UserInputType.Touch and touchActive
+					or Input.UserInputType == Enum.UserInputType.MouseButton1
+					and InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+					local nMPos = Input.UserInputType == Enum.UserInputType.Touch and Input.Position.X or Mouse.X
 					local nX = math.clamp(gPos + (nMPos - mPos) + Diff, 0, Slider.MaxSize)
 
 					local nValue = Slider:GetValueFromXOffset(nX)
@@ -2403,6 +2421,7 @@ do
 
 					RenderStepped:Wait()
 				end
+				if touchConnection then touchConnection:Disconnect() end
 
 				Library:AttemptSave()
 			end
@@ -2580,13 +2599,13 @@ do
 			Library:SafeCallback(Slider.Changed, CallbackValue)
 		end
 
-		local function SetValueFromMouse(HandleIndex)
+		local function SetValueFromMouse(HandleIndex, PointerX)
 			local Width = SliderInner.AbsoluteSize.X
 			if Width <= 0 then
 				return
 			end
 
-			local Alpha = math.clamp((Mouse.X - SliderInner.AbsolutePosition.X) / Width, 0, 1)
+			local Alpha = math.clamp((PointerX - SliderInner.AbsolutePosition.X) / Width, 0, 1)
 			local Value = Round(Slider.Min + Alpha * (Slider.Max - Slider.Min))
 			local OldLow, OldHigh = Slider.Value[1], Slider.Value[2]
 
@@ -2605,24 +2624,37 @@ do
 		end
 
 		local function BeginDrag(Input, PreferredHandle)
-			if Input.UserInputType ~= Enum.UserInputType.MouseButton1 or Library:MouseIsOverOpenedFrame() then
+			if not IsPrimaryInput(Input) or Library:MouseIsOverOpenedFrame() then
 				return
+			end
+			local function pointerX()
+				return Input.UserInputType == Enum.UserInputType.Touch and Input.Position.X or Mouse.X
 			end
 
 			local HandleIndex = PreferredHandle
 			if not HandleIndex then
 				local Width = SliderInner.AbsoluteSize.X
-				local MouseAlpha = Width > 0 and math.clamp((Mouse.X - SliderInner.AbsolutePosition.X) / Width, 0, 1) or 0
+				local MouseAlpha = Width > 0 and math.clamp((pointerX() - SliderInner.AbsolutePosition.X) / Width, 0, 1) or 0
 				local LowAlpha = (Slider.Value[1] - Slider.Min) / (Slider.Max - Slider.Min)
 				local HighAlpha = (Slider.Value[2] - Slider.Min) / (Slider.Max - Slider.Min)
 				HandleIndex = math.abs(MouseAlpha - LowAlpha) <= math.abs(MouseAlpha - HighAlpha) and 1 or 2
 			end
 
-			SetValueFromMouse(HandleIndex)
-			while InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
-				SetValueFromMouse(HandleIndex)
+			local touchActive = true
+			local touchConnection
+			if Input.UserInputType == Enum.UserInputType.Touch then
+				touchConnection = InputService.InputEnded:Connect(function(ended)
+					if ended == Input then touchActive = false end
+				end)
+			end
+			SetValueFromMouse(HandleIndex, pointerX())
+			while Input.UserInputType == Enum.UserInputType.Touch and touchActive
+				or Input.UserInputType == Enum.UserInputType.MouseButton1
+				and InputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) do
+				SetValueFromMouse(HandleIndex, pointerX())
 				RenderStepped:Wait()
 			end
+			if touchConnection then touchConnection:Disconnect() end
 			Library:AttemptSave()
 		end
 
@@ -2950,7 +2982,7 @@ do
 				end
 
 				ButtonLabel.InputBegan:Connect(function(Input)
-					if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+					if IsPrimaryInput(Input) then
 						local Try = not Selected
 
 						if Dropdown:GetActiveValues() == 1 and not Try and not Info.AllowNull then
@@ -3052,7 +3084,7 @@ do
 		end
 
 		DropdownOuter.InputBegan:Connect(function(Input)
-			if Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame() then
+			if IsPrimaryInput(Input) and not Library:MouseIsOverOpenedFrame() then
 				if ListOuter.Visible then
 					Dropdown:CloseDropdown()
 				else
@@ -3210,7 +3242,7 @@ do
 
 		Library:AddToRegistry(ListOuter, { BorderColor3 = "Black" })
 		Library:AddToRegistry(ListInner, {
-			BackgroundColor3 = "MainColor",
+			BackgroundColor3 = Library.MainColor,
 			BorderColor3 = "OutlineColor",
 		})
 
@@ -3298,7 +3330,7 @@ do
 					}
 					Rows[#Rows + 1] = Row
 					local function SelectRow(Input)
-						if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
+						if not IsPrimaryInput(Input) then
 							return
 						end
 
@@ -4080,6 +4112,26 @@ function Library:CreateWindow(...)
 		Parent = ScreenGui,
 	})
 
+	if IsMobile then
+		Library.MobileWindow = Outer
+		Library.MobileLocked = false
+		-- Roblox's GUI viewport is already expressed in device-independent UI
+		-- pixels. Fit the original 550x600 layout instead of guessing a phone DPI.
+		local mobileScale = Library:Create("UIScale", { Parent = Outer })
+		Outer.AnchorPoint = Vector2.new(0.5, 0.5)
+		Outer.Position = UDim2.fromScale(0.5, 0.5)
+		local function updateMobileScale()
+			local viewport = ScreenGui.AbsoluteSize
+			mobileScale.Scale = math.clamp(math.min(
+				(viewport.X - 24) / Config.Size.X.Offset,
+				(viewport.Y - 96) / Config.Size.Y.Offset,
+				1
+			), 0.35, 1)
+		end
+		updateMobileScale()
+		Library:GiveSignal(ScreenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateMobileScale))
+	end
+
 	Library:MakeDraggable(Outer, 25)
 
 	local Glow = Library:Create("ImageLabel", {
@@ -4163,7 +4215,9 @@ function Library:CreateWindow(...)
 	})
 
 	local TabListLayout = Library:Create("UIListLayout", {
-		Padding = UDim.new(0, Config.TabPadding),
+		-- Keep every tab joined, even when an older menu passes TabPadding.
+		-- UIListLayout's Fill flex shares the available width across all tabs.
+		Padding = UDim.new(0, 0),
 		FillDirection = Enum.FillDirection.Horizontal,
 		SortOrder = Enum.SortOrder.LayoutOrder,
 		HorizontalFlex = Enum.UIFlexAlignment.Fill,
@@ -4726,7 +4780,7 @@ function Library:CreateWindow(...)
 
 				Button.InputBegan:Connect(function(Input)
 					if
-						Input.UserInputType == Enum.UserInputType.MouseButton1 and not Library:MouseIsOverOpenedFrame()
+						IsPrimaryInput(Input) and not Library:MouseIsOverOpenedFrame()
 					then
 						Tab:Show()
 						Tab:Resize()
@@ -4763,7 +4817,7 @@ function Library:CreateWindow(...)
 		end
 
 		TabButton.InputBegan:Connect(function(Input)
-			if Input.UserInputType == Enum.UserInputType.MouseButton1 then
+			if Input.UserInputType == Enum.UserInputType.MouseButton1 or Input.UserInputType == Enum.UserInputType.Touch then
 				Tab:ShowTab()
 			end
 		end)
@@ -4796,6 +4850,126 @@ function Library:CreateWindow(...)
 	local BlurTween = nil
 	local Toggled = false
 	local Fading = false
+	local MobileOpenButton
+	local MobileCloseButton
+	local MobileLockButton
+	local MobileButtons = {}
+	Window.MobileButtons = MobileButtons
+
+	-- Each shortcut has its own position and stays there when the menu closes.
+	function Window:AddMobileButton(Name, Callback)
+		if not IsMobile then return nil end
+		local index = #MobileButtons
+		local viewport = ScreenGui.AbsoluteSize
+		local columns = math.max(1, math.floor((viewport.X - 12) / 100))
+		local Button = Library:Create("TextButton", {
+			Name = Name,
+			Size = UDim2.fromOffset(92, 40),
+			Position = UDim2.fromOffset(12 + (index % columns) * 100,
+				math.max(0, viewport.Y - 52 - math.floor(index / columns) * 48)),
+			BackgroundColor3 = Library.Black,
+			BorderColor3 = Library.Black,
+			TextColor3 = Library.FontColor,
+			TextTransparency = 1,
+			FontFace = Library.FontFace,
+			TextSize = 13,
+			Text = "",
+			ZIndex = 251,
+			Parent = ScreenGui,
+		})
+		local Inner = Library:Create("Frame", {
+			BackgroundColor3 = Library.MainColor,
+			BorderColor3 = Library.OutlineColor,
+			BorderMode = Enum.BorderMode.Inset,
+			Size = UDim2.fromScale(1, 1),
+			ZIndex = 252,
+			Parent = Button,
+		})
+		Library:AddToRegistry(Inner, {
+			BackgroundColor3 = "MainColor",
+			BorderColor3 = "OutlineColor",
+		})
+		Library:Create("UIGradient", {
+			Rotation = 90,
+			Color = ColorSequence.new({
+				ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+				ColorSequenceKeypoint.new(1, Color3.fromRGB(185, 185, 185)),
+			}),
+			Parent = Inner,
+		})
+		local Label = Library:CreateLabel({
+			BackgroundTransparency = 1,
+			Size = UDim2.fromScale(1, 1),
+			Text = Name,
+			ZIndex = 253,
+			Parent = Inner,
+		})
+		Library:AddToRegistry(Button, {
+			TextColor3 = "FontColor",
+		})
+		Button:GetPropertyChangedSignal("Text"):Connect(function()
+			Label.Text = Button.Text
+		end)
+		Button.Text = Name
+		Inner.Active = false
+		Label.Active = false
+		local draggingInput
+		local startPointer
+		local startPosition
+		local moved = false
+		Button.InputBegan:Connect(function(input)
+			if not Toggled or not IsPrimaryInput(input) then return end
+			draggingInput = input
+			startPointer = Vector2.new(input.Position.X, input.Position.Y)
+			startPosition = Button.Position
+			moved = false
+		end)
+		Library:GiveSignal(InputService.InputChanged:Connect(function(input)
+			if not Toggled or not draggingInput or (input ~= draggingInput
+				and not (draggingInput.UserInputType == Enum.UserInputType.MouseButton1
+					and input.UserInputType == Enum.UserInputType.MouseMovement)) then return end
+			local delta = Vector2.new(input.Position.X, input.Position.Y) - startPointer
+			if delta.Magnitude < 8 and not moved then return end
+			moved = true
+			local bounds = ScreenGui.AbsoluteSize
+			Button.Position = UDim2.fromOffset(
+				math.clamp(startPosition.X.Offset + delta.X, 0, math.max(0, bounds.X - Button.AbsoluteSize.X)),
+				math.clamp(startPosition.Y.Offset + delta.Y, 0, math.max(0, bounds.Y - Button.AbsoluteSize.Y))
+			)
+		end))
+		Library:GiveSignal(InputService.InputEnded:Connect(function(input)
+			if input == draggingInput or (draggingInput
+				and draggingInput.UserInputType == Enum.UserInputType.MouseButton1
+				and input.UserInputType == Enum.UserInputType.MouseButton1) then
+				draggingInput = nil
+			end
+		end))
+		Button.Activated:Connect(function()
+			if moved then
+				moved = false
+				return
+			end
+			Library:SafeCallback(Callback, Button)
+		end)
+		MobileButtons[#MobileButtons + 1] = Button
+		return Button
+	end
+
+	if IsMobile then
+		MobileOpenButton = Window:AddMobileButton("Open UI", function()
+			if not Toggled then Library:Toggle() end
+		end)
+		MobileCloseButton = Window:AddMobileButton("Close UI", function()
+			if Toggled then Library:Toggle() end
+		end)
+		MobileLockButton = Window:AddMobileButton("Lock UI", function(Button)
+			Library.MobileLocked = not Library.MobileLocked
+			Button.Text = Library.MobileLocked and "Unlock UI" or "Lock UI"
+		end)
+		Window.OpenButton = MobileOpenButton
+		Window.CloseButton = MobileCloseButton
+		Window.LockButton = MobileLockButton
+	end
 
 	function Library:Toggle()
 		local MenuBlur = Lighting and Lighting:FindFirstChild("MenuBlur")
@@ -4809,11 +4983,24 @@ function Library:CreateWindow(...)
 		Toggled = not Toggled
 		ModalElement.Modal = Toggled
 		Outer.Visible = Toggled
+		if IsMobile then
+			MobileOpenButton.Visible = not Toggled
+			MobileCloseButton.Visible = Toggled
+			MobileLockButton.Visible = Toggled
+		end
 		MenuBlur.Enabled = getgenv().MenuBlurEnabled == true
 		MenuBlur.Size = Toggled and 20 or 0
 	end
+	if IsMobile then
+		MobileOpenButton.Visible = true
+		MobileCloseButton.Visible = false
+		MobileLockButton.Visible = false
+	end
 
 	Library:GiveSignal(InputService.InputBegan:Connect(function(Input, Processed)
+		if Processed or InputService:GetFocusedTextBox() then
+			return
+		end
 		if type(Library.ToggleKeybind) == "table" and Library.ToggleKeybind.Type == "KeyPicker" then
 			if
 				Input.UserInputType == Enum.UserInputType.Keyboard
