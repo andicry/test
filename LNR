@@ -111,25 +111,6 @@ local Library = {
 	ScreenGui = ScreenGui,
 }
 
-local BlurRestoreToken = 0
-
-local function PauseMenuBlurDuringInteraction()
-	local MenuBlur = Lighting and Lighting:FindFirstChild("MenuBlur")
-	if not MenuBlur or not MenuBlur.Enabled then
-		return
-	end
-
-	MenuBlur.Enabled = false
-	BlurRestoreToken = BlurRestoreToken + 1
-	local Token = BlurRestoreToken
-
-	task.delay(0.15, function()
-		if Token == BlurRestoreToken and MenuBlur.Parent and getgenv().MenuBlurEnabled == true then
-			MenuBlur.Enabled = true
-		end
-	end)
-end
-
 local RainbowStep = 0
 local Hue = 0
 Library.CurrentRainbowHue = 0
@@ -203,14 +184,11 @@ function Library:Create(Class, Properties)
 	end
 
 	if _Instance:IsA("ScrollingFrame") then
-		-- Native scrollbar rendering is expensive in dense menus and can cause
-		-- visible frame drops while the window is being dragged. Wheel/touch
-		-- scrolling remains enabled with an invisible bar.
+		-- Wheel/touch scrolling works without rendering a scrollbar.
 		_Instance.ScrollBarThickness = 0
 		_Instance.ScrollBarImageTransparency = 1
 		_Instance.TopImage = ""
 		_Instance.BottomImage = ""
-		_Instance:GetPropertyChangedSignal("CanvasPosition"):Connect(PauseMenuBlurDuringInteraction)
 	end
 
 	return _Instance
@@ -257,14 +235,11 @@ function Library:MakeDraggable(Instance, Cutoff)
 	Instance.Active = true
 
 	local Dragging = false
-	local Offset = Vector2.zero
 	local StartInputPosition = Vector2.zero
 	local StartInstancePosition = UDim2.fromOffset(0, 0)
 	local PendingInputPosition = nil
 	local DragRenderConnection = nil
 	local LastAppliedDragPosition = nil
-	local LastDragUpdate = 0
-	local DragUpdateInterval = 1 / 30
 
 	Instance.InputBegan:Connect(function(Input)
 		if Input.UserInputType ~= Enum.UserInputType.MouseButton1 then
@@ -277,13 +252,10 @@ function Library:MakeDraggable(Instance, Cutoff)
 		end
 
 		Dragging = true
-		PauseMenuBlurDuringInteraction()
-		Offset = ObjPos
 		StartInputPosition = Input.Position
 		StartInstancePosition = Instance.Position
 		PendingInputPosition = Input.Position
 		LastAppliedDragPosition = Instance.Position
-		LastDragUpdate = 0
 
 		if DragRenderConnection then
 			DragRenderConnection:Disconnect()
@@ -293,15 +265,6 @@ function Library:MakeDraggable(Instance, Cutoff)
 			if not Dragging or not PendingInputPosition then
 				return
 			end
-
-			-- Moving a large UI tree forces every descendant to recalculate its
-			-- absolute position. Limit that work to 30 updates per second so
-			-- dragging does not starve the game's render thread.
-			local Now = os.clock()
-			if Now - LastDragUpdate < DragUpdateInterval then
-				return
-			end
-			LastDragUpdate = Now
 
 			local Delta = PendingInputPosition - StartInputPosition
 			if math.abs(Delta.X) < 1 and math.abs(Delta.Y) < 1 then
@@ -327,7 +290,6 @@ function Library:MakeDraggable(Instance, Cutoff)
 		end
 
 		PendingInputPosition = Input.Position
-		PauseMenuBlurDuringInteraction()
 	end)
 
 	InputService.InputEnded:Connect(function(Input)
@@ -635,8 +597,10 @@ do
 		})
 
 		DisplayFrame:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
-			PickerFrameOuter.Position =
-				UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18)
+			if PickerFrameOuter.Visible then
+				PickerFrameOuter.Position =
+					UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18)
+			end
 		end)
 
 		local PickerFrameInner = Library:Create("Frame", {
@@ -869,6 +833,9 @@ do
 			})
 
 			local function updateMenuPosition()
+				if not ContextMenu.Container.Visible then
+					return
+				end
 				ContextMenu.Container.Position = UDim2.fromOffset(
 					(DisplayFrame.AbsolutePosition.X + DisplayFrame.AbsoluteSize.X) + 4,
 					DisplayFrame.AbsolutePosition.Y + 1
@@ -900,6 +867,7 @@ do
 
 			function ContextMenu:Show()
 				self.Container.Visible = true
+				updateMenuPosition()
 			end
 
 			function ContextMenu:Hide()
@@ -1047,6 +1015,8 @@ do
 				end
 			end
 
+			PickerFrameOuter.Position =
+				UDim2.fromOffset(DisplayFrame.AbsolutePosition.X, DisplayFrame.AbsolutePosition.Y + 18)
 			PickerFrameOuter.Visible = true
 			Library.OpenedFrames[PickerFrameOuter] = true
 		end
@@ -1245,10 +1215,12 @@ do
 		})
 
 		ToggleLabel:GetPropertyChangedSignal("AbsolutePosition"):Connect(function()
-			ModeSelectOuter.Position = UDim2.fromOffset(
-				ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4,
-				ToggleLabel.AbsolutePosition.Y + 1
-			)
+			if ModeSelectOuter.Visible then
+				ModeSelectOuter.Position = UDim2.fromOffset(
+					ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4,
+					ToggleLabel.AbsolutePosition.Y + 1
+				)
+			end
 		end)
 
 		local ModeSelectInner = Library:Create("Frame", {
@@ -1487,6 +1459,10 @@ do
 					Event:Disconnect()
 				end)
 			elseif Input.UserInputType == Enum.UserInputType.MouseButton2 and not Library:MouseIsOverOpenedFrame() then
+				ModeSelectOuter.Position = UDim2.fromOffset(
+					ToggleLabel.AbsolutePosition.X + ToggleLabel.AbsoluteSize.X + 4,
+					ToggleLabel.AbsolutePosition.Y + 1
+				)
 				ModeSelectOuter.Visible = true
 			end
 		end)
@@ -2803,6 +2779,9 @@ do
 		})
 
 		local function RecalculateListPosition()
+			if not ListOuter.Visible then
+				return
+			end
 			ListOuter.Position = UDim2.fromOffset(
 				DropdownOuter.AbsolutePosition.X,
 				DropdownOuter.AbsolutePosition.Y + DropdownOuter.Size.Y.Offset + 1
@@ -3031,6 +3010,7 @@ do
 
 		function Dropdown:OpenDropdown()
 			ListOuter.Visible = true
+			RecalculateListPosition()
 			Library.OpenedFrames[ListOuter] = true
 			DropdownArrow.Rotation = 180
 		end
@@ -4554,12 +4534,10 @@ function Library:CreateWindow(...)
 				end
 
 				Container.CanvasSize = UDim2.new(0, 0, 0, ContentHeight)
-				Container.ScrollBarThickness = ContentHeight > Container.AbsoluteSize.Y and 1 or 0
 			end
 
 			Layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
 				Container.CanvasSize = UDim2.new(0, 0, 0, Layout.AbsoluteContentSize.Y)
-				Container.ScrollBarThickness = Layout.AbsoluteContentSize.Y > Container.AbsoluteSize.Y and 1 or 0
 			end)
 
 			function Scrollbox:Resize() end
