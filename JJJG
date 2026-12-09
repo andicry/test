@@ -1,38 +1,11 @@
---!nonstrict
--- Fragment UI 3: single-file Roblox Luau library. See README.md and example.lua.
--- Source measurements: desktop 600x640, header 26, tabs 24, gaps 8,
--- panel padding 10x8, square borders 1+1, controls 18/22, Verdana 16.
--- Touch-only devices scale the whole UI to fit; desktop stays at scale 1.
---
--- local Fragment = require(path.fragment_remake)
--- local ui = Fragment.new()
--- local window = ui:CreateWindow({Title = "fragment", Suffix = ".lol"})
--- local tab = window:AddTab("Settings")
--- local panel = tab:AddPanel("General", 1, 1)
--- local toggle = panel:Checkbox("Enable", true, print)
--- toggle:Keybind("Enable key", Enum.KeyCode.E, "toggle", print)
--- panel:SliderFloat("Strength", 40, 0, 100, print, "%.1f")
--- panel:MultiCombo("Parts", {"Head", "Torso"}, {true, false}, print)
--- panel:ColorPicker("Accent", Color3.fromRGB(60,110,205), function(c)
---     ui:SetTheme({accent = c})
--- end)
--- ui:Destroy() -- disconnects all input/render handlers and removes owned GUI.
---
--- Controls: Get(), Set(value[, silent]), OnChanged(fn), SetDisabled(bool),
--- SetVisible(bool), Destroy(). ColorPicker:Set(color, alpha[, silent]).
--- Keybind: SetKey(Enum.KeyCode / Enum.UserInputType / string / Win32 VK number),
--- SetMode("toggle" / "hold" / "always"), Capture(), GetKeyName().
--- Indices are 1-based. Game-action buttons are previews, as in the source;
--- the library never implements aimbot, recoil changes, teleport or spectate.
--- Embedded Verdana is used when local custom assets are supported. Standard
--- Roblox uses Arial unless FontRegular / FontBold are supplied as Font values.
 
-    local environment = (type(getgenv) == "function" and getgenv()) or _G
-    local oldLibrary = environment.FragmentUI
-    if type(oldLibrary) == "table" and type(oldLibrary.Exit) == "function" then
-        pcall(function() oldLibrary:Exit() end)
-    end
-    local ref = cloneref or function(object) return object end
+
+local environment = (type(getgenv) == "function" and getgenv()) or _G
+local oldLibrary = environment.FragmentUI
+if type(oldLibrary) == "table" and type(oldLibrary.Exit) == "function" then
+    pcall(function() oldLibrary:Exit() end)
+end
+local ref = cloneref or function(object) return object end
 local Players = ref(game:GetService("Players"))
 local UIS = ref(game:GetService("UserInputService"))
 local RunService = ref(game:GetService("RunService"))
@@ -41,7 +14,6 @@ local HttpService = ref(game:GetService("HttpService"))
 local TweenService = ref(game:GetService("TweenService"))
 local GuiService = ref(game:GetService("GuiService"))
 local Lighting = ref(game:GetService("Lighting"))
-local ContextActionService = ref(game:GetService("ContextActionService"))
 
 local Fragment = {Version = "3.0.0", TOGGLE = "toggle", HOLD = "hold", ALWAYS = "always"}
 Fragment.__index = Fragment
@@ -65,7 +37,6 @@ local DEFAULT_THEME = {
     mainBorder = Color3.fromRGB(37, 37, 37),
     accent = Color3.fromRGB(88, 48, 135),
     text = Color3.new(0.92, 0.94, 0.97),
-    -- ImGuiCol_Text is left at StyleColorsDark's white in the source.
     widgetText = WHITE,
     inactiveText = Color3.fromRGB(155, 155, 165),
     hoveredElement = Color3.fromRGB(43, 39, 49),
@@ -107,8 +78,7 @@ end
 
 local function safeCall(fn, ...)
     if not fn then return end
-    local ok, message = pcall(fn, ...)
-    if not ok then warn("[fragment_remake] callback: " .. tostring(message)) end
+    pcall(fn, ...)
 end
 
 local function decode64(text)
@@ -251,8 +221,6 @@ function Fragment:SetTheme(values, color)
     local ordered = {}
     for target in pairs(self._themes) do ordered[#ordered + 1] = target end
     table.sort(ordered, function(a, b) return self._themeOrder[a] < self._themeOrder[b] end)
-    -- Refresh base skins before their stateful controls; otherwise a checked
-    -- box can lose its accent when a base-gradient callback runs after it.
     for _, target in ipairs(ordered) do
         if target:IsDescendantOf(self.Gui) then self._themes[target](self.Theme)
         else self._themes[target], self._themeOrder[target] = nil, nil end
@@ -291,7 +259,6 @@ function Fragment:_measure(text, bold, size)
     return width
 end
 
--- Two genuinely nested, one-pixel square borders, not overlapping UIStrokes.
 function Fragment:_panel(parent, name, size, position, options)
     options = options or {}
     local outer = frame(parent, name, size, position, self.Theme.outerBorder, options.ZIndex)
@@ -434,11 +401,7 @@ function Fragment.new(options, name)
     self.Theme = table.clone(DEFAULT_THEME)
     self.theme = self.Theme
     self.IsMobile = options.Mobile == true or (options.Mobile ~= false and UIS.TouchEnabled and not UIS.KeyboardEnabled)
-    self.Scale = math.max(0.25, tonumber(options.Scale) or 1)
-    if self.IsMobile and not options.Scale then
-        local viewport = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800,600)
-        self.Scale = math.clamp(math.min((viewport.X - 24) / 600, (viewport.Y - 86) / 640, 0.78), 0.35, 0.78)
-    end
+    self.Scale = 1
     self.ToggleKey = normalizeKey(options.ToggleKey or Enum.KeyCode.End)
     self.Visible, self.OverlayDragEnabled, self.Destroyed = true, true, false
     self.FontRegular, self.FontBold, self.FontStatus = loadFonts(options)
@@ -448,9 +411,17 @@ function Fragment.new(options, name)
     self._imageCache, self._icons, self._snowflakes = {}, {}, {}
     self:_initStorage(options)
     self._fpsTime, self._fpsFrames, self.FPS = 0, 0, 60
-    local parent = options.Parent or Players.LocalPlayer:WaitForChild("PlayerGui")
+    local parent = options.Parent
+    if not parent then
+        parent = Players.LocalPlayer:WaitForChild("PlayerGui")
+        local hidden = environment.gethui or gethui
+        if type(hidden) == "function" then
+            local ok, container = pcall(hidden)
+            if ok and typeof(container) == "Instance" then parent = container end
+        end
+    end
     self.Gui = make("ScreenGui", {Name = options.Name or "FragmentRemake", ResetOnSpawn = false, IgnoreGuiInset = true,
-        DisplayOrder = options.DisplayOrder or 100000, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, parent)
+        DisplayOrder = options.DisplayOrder or 2147483647, ZIndexBehavior = Enum.ZIndexBehavior.Sibling}, parent)
     pcall(function() self.Gui.ScreenInsets = Enum.ScreenInsets.None end)
     self.Canvas = frame(self.Gui, "Canvas", UDim2.fromScale(1 / self.Scale, 1 / self.Scale))
     self.UIScale = make("UIScale", {Scale = self.Scale}, self.Canvas)
@@ -484,11 +455,10 @@ function Fragment.new(options, name)
     return self
 end
 
-function Fragment:SetScale(value)
-    self.Scale = math.clamp(tonumber(value) or 1, 0.25, 3)
-    self.UIScale.Scale = self.Scale
-    self.Canvas.Size = UDim2.fromScale(1 / self.Scale, 1 / self.Scale)
-    self:_closePopup()
+function Fragment:SetScale()
+    self.Scale = 1
+    self.UIScale.Scale = 1
+    self.Canvas.Size = UDim2.fromScale(1, 1)
     return self
 end
 
@@ -576,14 +546,12 @@ function Fragment:_openPopup(owner, anchor, width, height, build, side)
     local dismiss = make("TextButton", {Name = "Dismiss", BackgroundTransparency = 1,
         Size = UDim2.fromScale(1, 1), Text = "", AutoButtonColor = false, ZIndex = 1, Modal = true}, layer)
     local screen = self:_screenSize()
-    -- AbsolutePosition is relative to Roblox's inset coordinate space even
-    -- when ScreenInsets=None. Convert against our actual canvas origin.
     local pos, size = (anchor.AbsolutePosition - self.Canvas.AbsolutePosition) / self.Scale, anchor.AbsoluteSize / self.Scale
     local x, y = pos.X, pos.Y + size.Y + 1
     if side then x, y = pos.X + size.X + 4, pos.Y end
-    if x + width > screen.X then x = side and pos.X - width - 4 or screen.X - width - 2 end
-    if y + height > screen.Y then y = side and screen.Y - height - 2 or pos.Y - height - 1 end
-    x, y = math.max(0, x), math.max(0, y)
+    x = math.clamp(x, 2, math.max(2, screen.X - width - 2))
+    if y + height > screen.Y then y = pos.Y - height - 1 end
+    y = math.clamp(y, 2, math.max(2, screen.Y - height - 2))
     local panel = self:_panel(layer, "Popup", UDim2.fromOffset(width, height), UDim2.fromOffset(x, y),
         {Invert = not side, ZIndex = 2, Top = side and Color3.new(0.160, 0.160, 0.160) or nil,
             Bottom = side and Color3.new(0.122, 0.122, 0.122) or nil})
@@ -607,7 +575,8 @@ local function newContainer(app, host, name, padding, options)
     if options.Scroll then
         content.CanvasSize = UDim2.new()
         content.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        content.ScrollBarThickness = 0
+        content.ScrollBarThickness = options.ScrollBar and 3 or 0
+        content.ScrollBarImageTransparency = options.ScrollBar and 0 or 1
         content.ScrollBarImageColor3 = app.Theme.mainBorder
     end
     local layout = make("UIListLayout", {Padding = UDim.new(0, options.Gap or 4),
@@ -782,7 +751,7 @@ function Container:SliderFloat(label, value, minimum, maximum, callback, format,
     if maximum < minimum then minimum, maximum = maximum, minimum end
     local control, app = newControl(self, label, "Slider", options), self.App
     local showLabel = visibleLabel(label) ~= ""
-    local title = app:_label(control.Instance, "Label", visibleLabel(label), UDim2.new(1, 0, 0, 16))
+    local title = app:_label(control.Instance, "Label", visibleLabel(label), UDim2.new(1, -84, 0, 16))
     title.Visible = showLabel
     local bar, skin = app:_panel(control.Instance, "Bar", UDim2.new(1, 0, 0, 22), UDim2.fromOffset(0, showLabel and 21 or 0))
     local fill = frame(skin.Fill, "ValueFill", UDim2.fromScale(0.4, 1), nil, WHITE, 2)
@@ -793,8 +762,8 @@ function Container:SliderFloat(label, value, minimum, maximum, callback, format,
     control.Minimum, control.Maximum, control.Format = minimum, maximum, format or "%.3f"
     control.Bar, control.Button, control.Fill = bar, hit, fill
     local exact=make("TextBox",{Name="ExactValue",Text="",BackgroundTransparency=1,ClearTextOnFocus=false,
-        TextSize=14,FontFace=app.FontRegular,TextColor3=app.Theme.widgetText,
-        Size=UDim2.fromOffset(80,18),Position=UDim2.new(1,-80,0,-1),ZIndex=6},control.Instance)
+        TextSize=14,FontFace=app.FontRegular,TextColor3=app.Theme.widgetText,TextXAlignment=Enum.TextXAlignment.Right,
+        Size=UDim2.new(0,80,0,18),Position=UDim2.new(1,-80,0,-1),ZIndex=6},control.Instance)
     control.Input=exact
     function control:Refresh()
         local t = maximum == minimum and 0 or math.clamp((self.Value - minimum) / (maximum - minimum), 0, 1)
@@ -863,8 +832,6 @@ local function createDropdown(container, label, items, value, callback, options,
     local indicator = frame(panel, "Indicator", UDim2.new(0, 17, 1, -6), UDim2.new(1, -20, 0, 3), WHITE, 2)
     local indicatorGradient = make("UIGradient", {Rotation = 90}, indicator)
     local divider = frame(panel, "Divider", UDim2.new(0, 1, 1, -8), UDim2.new(1, -21, 0, 4), app.Theme.mainBorder, 3)
-    -- Verdana does not contain the triangle glyphs. Draw the source's triangle
-    -- geometrically so it does not become a missing-character square.
     local arrow = frame(panel, "Arrow", UDim2.fromOffset(7, 4), UDim2.new(1, -15, 0.5, -2), nil, 3)
     local arrowLines = {}
     for i = 1, 4 do
@@ -930,11 +897,12 @@ local function createDropdown(container, label, items, value, callback, options,
     end
     function control:OpenPopup()
         if self.Disabled or #self.Items == 0 then return self end
-        local width = math.max(60, self.Instance.AbsoluteSize.X / app.Scale)
+        local anchor = self.Field or self.Instance
+        local width = math.max(60, anchor.AbsoluteSize.X / app.Scale)
         local height = math.min(240, #self.Items * 23 + 17)
-        app:_openPopup(self, self.Instance, width, height, function(popup)
+        app:_openPopup(self, anchor, width, height, function(popup)
             local list = make("ScrollingFrame", {Name = "Options", BackgroundTransparency = 1, BorderSizePixel = 0,
-                Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 1, 0),
+                Position = UDim2.fromOffset(12, 8), Size = UDim2.new(1, -18, 1, -16),
                 CanvasSize = UDim2.fromOffset(0, #self.Items * 23), AutomaticCanvasSize = Enum.AutomaticSize.Y,
                 ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = true, ScrollBarThickness = 0,
                 ScrollBarImageTransparency = 1, ScrollBarImageColor3 = app.Theme.mainBorder, ZIndex = 3}, popup)
@@ -943,7 +911,7 @@ local function createDropdown(container, label, items, value, callback, options,
             make("UIListLayout",{SortOrder=Enum.SortOrder.LayoutOrder,Padding=UDim.new(0,2)},list)
             for i, item in ipairs(self.Items) do
                 local row = make("TextButton", {Name = "Option" .. i, BackgroundTransparency = 1,
-                    Size = UDim2.new(1, -2, 0, 21), Position = UDim2.fromOffset(0, (i - 1) * 23),
+                    Size = UDim2.new(1, 0, 0, 21), Position = UDim2.fromOffset(0, (i - 1) * 23),
                     Text = item, TextSize = 16, FontFace = app.FontRegular, AutoButtonColor = false,
                     TextXAlignment = Enum.TextXAlignment.Left, ZIndex = 4}, list)
                 row.LayoutOrder=i
@@ -1162,8 +1130,6 @@ function Container:ColorPicker(label, color, callback, options)
     end
     function control:OpenPopup()
         if self.Disabled then return self end
-        -- Source: GetFrameHeight()*7.5 = 165; two 22px bars plus
-        -- two 4px gaps leave a 113px saturation/value square, 6px padding.
         app:_openPopup(self, swatch, 177, 125, function(popup)
             local sv = frame(popup, "SaturationValue", UDim2.fromOffset(113, 113), UDim2.fromOffset(6, 6), Color3.fromHSV(self.Hue, 1, 1), 3)
             local white = frame(sv, "Saturation", nil, nil, WHITE, 2)
@@ -1262,6 +1228,7 @@ end
 function Bind:SetKey(key)
     self.key, self.waiting_for_input = normalizeKey(key), false
     if self.App._capture and self.App._capture.Bind == self then self.App._capture = nil end
+    if self.MenuToggle then self.App.ToggleKey = self.key or Enum.KeyCode.End end
     if self.type == "hold" then self:SetEnabled(false) end
     self:_refresh()
     return self
@@ -1382,12 +1349,10 @@ function Container:LastStyledChildCursorStart()
 end
 function Container:Destroy() self.Instance:Destroy() end
 
--- Simple vertical window content is also available without tabs, for consumers
--- that used the earlier CreateWindow(...):Button/Checkbox/Slider facade.
 function Window:_content()
     if not self.ContentContainer then
         local holder = frame(self.Pages, "Content", UDim2.new(1, -22, 1, -52), UDim2.fromOffset(11, 9), nil, 3)
-        self.ContentContainer = newContainer(self.App, holder, "Widgets", Vector2.new(10, 8), {Scroll = true})
+        self.ContentContainer = newContainer(self.App, holder, "Widgets", Vector2.new(10, 8), {Scroll = true, ScrollBar = true})
         self.Content = self.ContentContainer.Content
     end
     return self.ContentContainer
@@ -1399,7 +1364,9 @@ end
 function Fragment:CreateWindow(options, size, position)
     if type(options) == "string" then options = {Title = options, Size = size, Position = position, Suffix = ""} end
     options = options or {}
-    local dimensions, origin = options.Size or Vector2.new(600, 640), options.Position or Vector2.new(184, 66)
+    local dimensions = options.Size or Vector2.new(600, 640)
+    local screen = self:_screenSize()
+    local origin = options.Position or Vector2.new(math.max(0, (screen.X - dimensions.X) / 2), math.max(0, (screen.Y - dimensions.Y) / 2))
     local group = make("CanvasGroup", {Name = options.Name or "MainWindow", BackgroundTransparency = 1,
         BorderSizePixel = 0, Position = UDim2.fromOffset(origin.X, origin.Y), Size = UDim2.fromOffset(dimensions.X, dimensions.Y),
         GroupTransparency = 0, ZIndex = 10}, self.Canvas)
@@ -1716,7 +1683,6 @@ function Fragment:CreatePlayerList(options)
         body.Size = UDim2.new(1, -22, 0, bodyHeight)
         info.Position = UDim2.fromOffset(11, bodyHeight + 43)
         info.Size = UDim2.new(1, -22, 0, math.max(0, innerHeight - bodyHeight - 52))
-        -- Match the source's ImGui::Columns(3), width(0)=114, width(2)=170.
         local middleWidth = math.max(40, (w - 72) / 3 - 16)
         actionsHost.Size = UDim2.fromOffset(middleWidth, 100)
         local detailsX = 144 + (w - 72) / 3
@@ -1896,9 +1862,13 @@ function Fragment:ExportConfig()
     for key in pairs(DEFAULT_THEME) do local c=self.Theme[key]; palette[key]={c.R,c.G,c.B} end
     return HttpService:JSONEncode({Version = 3, Values = values,Theme=palette,Interface={
         Background=self.BackgroundSource or "",Transparency=self.BackgroundTransparency or .85,
-        Backdrop=self.BackdropOn or false,Snow=self.SnowOn or false,Blur=self.BlurAmount or 0,
+        Backdrop=self.BackdropOn or false,BackdropOpacity=self.BackdropOpacity or .45,Snow=self.SnowOn or false,Blur=self.BlurAmount or 0,
         MenuKey=self.ToggleKey and tostring(self.ToggleKey) or "",Font=self.FontName,
-        Watermark=not self.Watermark or self.Watermark.Instance.Visible,Keybinds=not self.KeybindOverlay or self.KeybindOverlay.Instance.Visible}})
+        Animations=not self.AnimationsDisabled,Notifications=not self.NotificationsDisabled,
+        Watermark=not self.Watermark or self.Watermark.Instance.Visible,
+        WatermarkText=self.Watermark and self.Watermark.Text or nil,
+        Keybinds=not self.KeybindOverlay or self.KeybindOverlay.Instance.Visible,
+        PlayerList=not self.PlayerList or self.PlayerList.Instance.Visible}})
 end
 function Fragment:ImportConfig(config, silent)
     local data = type(config) == "string" and HttpService:JSONDecode(config) or config
@@ -1917,12 +1887,18 @@ function Fragment:ImportConfig(config, silent)
     end
     local settings=data.Interface
     if type(settings)=="table" then
-        self:SetBackdrop(settings.Backdrop); self:SetSnow(settings.Snow); self:SetBlur(settings.Blur)
+        self:SetBackdrop(settings.Backdrop,settings.BackdropOpacity); self:SetSnow(settings.Snow); self:SetBlur(settings.Blur)
         if settings.MenuKey and settings.MenuKey~="" then self.ToggleKey=normalizeKey(settings.MenuKey) or Enum.KeyCode.End end
         if settings.Font then self:SetFont(settings.Font) end
+        if settings.Animations~=nil then self.AnimationsDisabled = not settings.Animations end
+        if settings.Notifications~=nil then self.NotificationsDisabled = not settings.Notifications end
         if settings.Background~=nil then self:SetBackground(settings.Background,settings.Transparency) end
-        if self.Watermark then self.Watermark:SetVisible(settings.Watermark~=false) end
+        if self.Watermark then
+            if settings.WatermarkText then self.Watermark.Text=settings.WatermarkText; self.Watermark:Refresh() end
+            self.Watermark:SetVisible(settings.Watermark~=false)
+        end
         if self.KeybindOverlay then self.KeybindOverlay:SetVisible(settings.Keybinds~=false) end
+        if self.PlayerList then self.PlayerList:SetVisible(settings.PlayerList~=false) end
     end
     return self
 end
@@ -2128,10 +2104,6 @@ function Fragment:SetFont(name)
 end
 function Fragment:_fitMobile()
     if self.Destroyed then return end
-    if self.IsMobile and not self.Options.Scale then
-        local v=workspace.CurrentCamera.ViewportSize
-        self:SetScale(math.clamp(math.min((v.X-24)/600,(v.Y-86)/640,.78),.35,.78))
-    end
     local screen=self:_screenSize()
     for _,window in ipairs(self.Windows) do
         if not window.Destroyed then
@@ -2323,7 +2295,8 @@ function Container:RangeSlider(spec,values,minimum,maximum,callback,options)
     local high=frame(bar,"High",UDim2.fromOffset(3,20),nil,WHITE,4)
     local hit=make("TextButton",{Name="Button",Text="",BackgroundTransparency=1,Size=UDim2.fromScale(1,1),ZIndex=5},bar)
     local input=make("TextBox",{Name="Values",Text="",ClearTextOnFocus=false,FontFace=app.FontRegular,TextSize=14,
-        TextColor3=app.Theme.widgetText,BackgroundTransparency=1,Size=UDim2.fromOffset(130,20),Position=UDim2.new(1,-130,0,-1),ZIndex=6},control.Instance)
+        TextColor3=app.Theme.widgetText,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Right,
+        Size=UDim2.fromOffset(130,20),Position=UDim2.new(1,-130,0,-1),ZIndex=6},control.Instance)
     control.Bar,control.Button,control.Input=bar,hit,input
     function control:Get() return {self.Value[1],self.Value[2]} end
     function control:Refresh()
@@ -2377,8 +2350,6 @@ function Container:RangeSlider(spec,values,minimum,maximum,callback,options)
 end
 Container.range_slider=Container.RangeSlider
 
--- Compatibility names mirror the source widgets; containers are retained
--- objects instead of ImGui's implicit per-frame Begin/End context.
 Container.checkbox, Container.button, Container.text = Container.Checkbox, Container.Button, Container.Text
 Container.slider_float, Container.combo, Container.multi_combo = Container.SliderFloat, Container.Combo, Container.MultiCombo
 Container.list_box, Container.input_text, Container.color_picker = Container.ListBox, Container.InputText, Container.ColorPicker
@@ -2456,7 +2427,6 @@ function Fragment.Demo(options)
     controls.Enable = panels.Aimbot:Checkbox("Enable", true, nil, {Flag = "Enabled"})
     local bind = app:CreateKeybind("Keybind preview", nil, "toggle")
     controls.Keybind = controls.Enable:Keybind("Keybind", bind)
-    -- Two source preview binds exist even though they are not in the overlay.
     local hold = app:CreateKeybind("Hold preview", Enum.KeyCode.LeftShift, "hold")
     local always = app:CreateKeybind("Always preview", Enum.KeyCode.LeftAlt, "always")
     panels.Smoothness = aimbot:AddPanel("Smoothness", 2, 1)
@@ -2481,66 +2451,171 @@ function Fragment.Demo(options)
     for i = 2, 4 do
         misc:AddPanel("Misc Panel " .. i, (i - 1) % 2 + 1, math.floor((i - 1) / 2) + 1, {Heading = false}):Text("Misc Panel " .. i)
     end
-    panels.Settings = settings:AddPanel("Window Styling Shit", 1, 1)
-    panels.Settings:Text("accent color eee")
-    controls.Accent = panels.Settings:ColorPicker("##accent", app.Theme.accent, function(color) app:SetTheme({accent = color}) end, {Flag = "Accent"})
-    for i = 2, 4 do
-        settings:AddPanel("Settings Panel " .. i, (i - 1) % 2 + 1, math.floor((i - 1) / 2) + 1, {Heading = false}):Text("Settings Panel " .. i)
-    end
     app:DrawWatermark("fragment.lol", Vector2.new(26, 26), 0.95)
     app:CreateKeybindList({{label = "Aimbot", bind = bind}})
     local screen = app:_screenSize()
-    local playerPosition = Vector2.new(math.clamp(184 + 600 + 20, 0, math.max(0, screen.X - 540)), math.clamp(66, 0, math.max(0, screen.Y - 440)))
-    app:CreatePlayerList({Position = playerPosition, Entries = {
-        {name = "Player 1", role = "Friendly", ping = 32, alive = true, is_r15 = false},
-        {name = "Player 2", role = "Enemy", ping = 55, alive = true, is_r15 = true},
-        {name = "Player 3", role = "Idle", ping = 78, alive = false, is_r15 = false},
-        {name = "Player 4", role = "Friendly", ping = 44, alive = true, is_r15 = true},
-        {name = "Player 5", role = "Enemy", ping = 98, alive = true, is_r15 = false},
-    }})
+    local windowPos = window.Instance.Position
+    local playerPosition = Vector2.new(
+        math.clamp(windowPos.X.Offset + window.Width + 20, 0, math.max(0, screen.X - 540)),
+        math.clamp(windowPos.Y.Offset, 0, math.max(0, screen.Y - 440)))
+    app:CreatePlayerList({Position = playerPosition})
+    local colorPickers, configList, themeList = {}, nil, nil
+    local function selectedName(list)
+        local index = list:Get()
+        return type(index) == "number" and list.Items[index] or nil
+    end
+    local function refreshConfigs(selected)
+        local names = app:GetConfigs()
+        configList:SetItems(names, selected and table.find(names, selected) or 1)
+    end
+    local function refreshThemes(selected)
+        local names = app:GetThemes()
+        themeList:SetItems(names, selected and table.find(names, selected) or 1)
+    end
+
+    panels.Configs = settings:AddPanel("Configs", 1, 1, {Scroll = true, ScrollBar = true})
+    configList = panels.Configs:ListBox("Saved configs", app:GetConfigs(), 1, nil, {VisibleItems = 4})
+    local configName = panels.Configs:InputText("Config name", app.CurrentConfig or "", nil, {Placeholder = "new config", MaxLength = 64})
+    panels.Configs:Button("Save config", function()
+        local ok, err = app:SaveConfig(configName:Get())
+        if ok then refreshConfigs(configName:Get()) end
+        app:Notify("Configs", ok and ("Saved " .. configName:Get()) or tostring(err or "Save failed"))
+    end)
+    panels.Configs:Button("Load config", function()
+        local name = selectedName(configList)
+        local ok, err = name and app:LoadConfigFile(name) or false
+        if ok then
+            refreshConfigs(name)
+            configName:Set(name, true)
+            controls.Watermark:Set(app.Watermark.Instance.Visible ~= false, true)
+            controls.KeybindList:Set(app.KeybindOverlay.Instance.Visible ~= false, true)
+            controls.PlayerList:Set(app.PlayerList.Instance.Visible ~= false, true)
+            controls.OverlayDrag:Set(app.OverlayDragEnabled ~= false, true)
+        end
+        app:Notify("Configs", ok and ("Loaded " .. name) or tostring(err or "Select a config"))
+    end)
+    panels.Configs:Button("Delete config", function()
+        local name = selectedName(configList)
+        local ok, err = name and app:DeleteConfig(name) or false
+        if ok then refreshConfigs() end
+        app:Notify("Configs", ok and ("Deleted " .. name) or tostring(err or "Select a config"))
+    end)
+    panels.Configs:Button("Refresh list", function() refreshConfigs() end)
+    local autoloadBox
+    autoloadBox = panels.Configs:Checkbox("Autoload selected", app:GetAutoload() ~= nil, function(value)
+        local name = selectedName(configList)
+        local ok, err = value and app:SetAutoload(name) or app:SetAutoload(nil)
+        if value and not ok then autoloadBox:Set(false, true); app:Notify("Configs", tostring(err or "Select a config")) end
+    end, {NoSave = true})
+    themeList = panels.Configs:ListBox("Saved themes", app:GetThemes(), 1, nil, {VisibleItems = 3})
+    local themeName = panels.Configs:InputText("Theme name", app:GetDefaultTheme() or "", nil, {Placeholder = "new theme", MaxLength = 64})
+    panels.Configs:Button("Save theme", function()
+        local ok, err = app:SaveTheme(themeName:Get())
+        if ok then refreshThemes(themeName:Get()) end
+        app:Notify("Themes", ok and ("Saved " .. themeName:Get()) or tostring(err or "Save failed"))
+    end)
+    panels.Configs:Button("Load theme", function()
+        local name = selectedName(themeList)
+        local ok, err = name and app:LoadTheme(name) or false
+        if ok then
+            for key, picker in pairs(colorPickers) do picker:Set(app.Theme[key], true) end
+            refreshThemes(name)
+        end
+        app:Notify("Themes", ok and ("Loaded " .. name) or tostring(err or "Select a theme"))
+    end)
+    panels.Configs:Button("Delete theme", function()
+        local name = selectedName(themeList)
+        local ok, err = name and app:DeleteTheme(name) or false
+        if ok then refreshThemes() end
+        app:Notify("Themes", ok and ("Deleted " .. name) or tostring(err or "Select a theme"))
+    end)
+    local defaultThemeBox
+    defaultThemeBox = panels.Configs:Checkbox("Default theme on start", app:GetDefaultTheme() ~= nil, function(value)
+        local name = selectedName(themeList)
+        local ok, err = value and app:SetDefaultTheme(name) or app:SetDefaultTheme(nil)
+        if value and not ok then defaultThemeBox:Set(false, true); app:Notify("Themes", tostring(err or "Select a theme")) end
+    end, {NoSave = true})
+
+    panels.Colors = settings:AddPanel("Colors", 2, 1, {Scroll = true, ScrollBar = true})
+    for _, entry in ipairs({
+        {key = "accent", label = "Accent"}, {key = "topBackground", label = "Top background"},
+        {key = "bottomBackground", label = "Bottom background"}, {key = "childBackground", label = "Child background"},
+        {key = "outerBorder", label = "Outer border"}, {key = "mainBorder", label = "Main border"},
+        {key = "text", label = "Text"}, {key = "widgetText", label = "Widget text"},
+        {key = "inactiveText", label = "Inactive text"}, {key = "hoveredElement", label = "Hovered element"},
+        {key = "risky", label = "Risky / danger"},
+    }) do
+        local themeKey = entry.key
+        colorPickers[themeKey] = panels.Colors:ColorPicker(entry.label, app.Theme[themeKey], function(color) app:SetTheme({[themeKey] = color}) end, {Flag = "theme_" .. themeKey})
+        if themeKey == "accent" then controls.Accent = colorPickers[themeKey] end
+    end
+    panels.Colors:Button("Reset colors", function()
+        app:SetTheme(table.clone(Fragment.DefaultTheme))
+        for key, picker in pairs(colorPickers) do picker:Set(app.Theme[key], true) end
+    end)
+
+    panels.Interface = settings:AddPanel("Interface", 1, 2, {Scroll = true, ScrollBar = true})
+    local fontNames = app:GetFontNames()
+    local fontIndex = table.find(fontNames, app.FontName) or 1
+    panels.Interface:Combo("Font", fontNames, fontIndex, function(index) app:SetFont(fontNames[index]) end, {Flag = "ui_font"})
+    local menuBind = app:CreateKeybind("Menu key", app.ToggleKey, "toggle")
+    menuBind.MenuToggle = true
+    controls.MenuKey = panels.Interface:Keybind("Menu key", menuBind, "toggle", nil, {Flag = "menu_key"})
+    panels.Interface:Checkbox("Animations", not app.AnimationsDisabled, function(value) app.AnimationsDisabled = not value end, {Flag = "ui_animations"})
+    panels.Interface:Checkbox("Notifications", not app.NotificationsDisabled, function(value) app.NotificationsDisabled = not value end, {Flag = "ui_notifications"})
+    controls.Watermark = panels.Interface:Checkbox("Watermark", app.Watermark.Instance.Visible ~= false, function(value) app.Watermark:SetVisible(value) end, {NoSave = true})
+    panels.Interface:InputText("Watermark text", app.Watermark.Text or "fragment.lol", function(value) app.Watermark.Text = value; app.Watermark:Refresh() end, {Flag = "ui_watermark_text"})
+    controls.KeybindList = panels.Interface:Checkbox("Keybind list", app.KeybindOverlay.Instance.Visible ~= false, function(value) app.KeybindOverlay:SetVisible(value) end, {NoSave = true})
+    controls.PlayerList = panels.Interface:Checkbox("Player list", app.PlayerList.Instance.Visible ~= false, function(value) app.PlayerList:SetVisible(value) end, {NoSave = true})
+    controls.OverlayDrag = panels.Interface:Checkbox("Overlay drag", app.OverlayDragEnabled ~= false, function(value) app:SetOverlayDragEnabled(value) end, {NoSave = true})
+
+    panels.Visuals = settings:AddPanel("Visuals", 2, 2, {Scroll = true, ScrollBar = true})
+    panels.Visuals:SliderFloat("Blur", app.BlurAmount or 0, 0, 24, function(value) app:SetBlur(value) end, "%.0f", {Flag = "ui_blur"})
+    panels.Visuals:Checkbox("Snow", app.SnowOn == true, function(value) app:SetSnow(value) end, {Flag = "ui_snow"})
+    panels.Visuals:Checkbox("Backdrop", app.BackdropOn == true, function(value) app:SetBackdrop(value, app.BackdropOpacity) end, {Flag = "ui_backdrop"})
+    panels.Visuals:SliderFloat("Backdrop opacity", app.BackdropOpacity or .45, 0, 1, function(value) app:SetBackdrop(app.BackdropOn, value) end, "%.2f", {Flag = "ui_backdrop_opacity"})
+    local backgroundInput = panels.Visuals:InputText("Background ID / URL", app.BackgroundSource or "", nil, {Placeholder = "rbxassetid://0"})
+    panels.Visuals:Button("Apply background", function()
+        local ok, err = app:SetBackground(backgroundInput:Get(), app.BackgroundTransparency or .85)
+        if not ok then app:Notify("Background", tostring(err)) end
+    end)
+    panels.Visuals:Button("Clear background", function() app:SetBackground("") end)
     app.DemoControls, app.DemoPanels = controls, panels
     app.DemoBinds = {Toggle = bind, Hold = hold, Always = always}
+    app:ApplyAutoload()
+    configName:Set(app.CurrentConfig or "", true)
+    controls.Watermark:Set(app.Watermark.Instance.Visible ~= false, true)
+    controls.KeybindList:Set(app.KeybindOverlay.Instance.Visible ~= false, true)
+    controls.PlayerList:Set(app.PlayerList.Instance.Visible ~= false, true)
+    controls.OverlayDrag:Set(app.OverlayDragEnabled ~= false, true)
     app:_applyAlpha(1)
     return app
 end
 
 local Library = Fragment
 local setThemeNative = Fragment.SetTheme
+local createWindowNative = Fragment.CreateWindow
+local selectTabNative = Window.SelectTab
 Library.Flags = Library.Flags or {}
 Library.NotificationsDisabled = false
 Library.AnimateTitle = false
-Library.Create = Fragment.new
-Library.new = Fragment.new
-Library.Exit = Fragment.Destroy
 Library.GetProvider = function(self) return self.Icons and self.Icons.GetProvider() or "lucide" end
-Library.SetProvider = function(self, id)
-    if not self.Icons then return false, "Molto unavailable" end
-    local ok, result = pcall(self.Icons.SetProvider, id)
-    return ok, not ok and tostring(result) or nil
-end
-Library.SetAnimateTitle = function(self, enabled) self.AnimateTitle = not not enabled; return self end
-Library.GetTheme = function(self) return table.clone(self.Theme) end
 Library.SetProvider = function(self, id)
     if not self.Icons then return false, "Molto unavailable" end
     return pcall(self.Icons.SetProvider, id)
 end
+Library.SetAnimateTitle = function(self, enabled) self.AnimateTitle = not not enabled; return self end
 Library.SetTheme = function(self, key, color)
     if type(key) == "table" then return setThemeNative(self, key) end
     local aliases = {Accent="accent", Background="bottomBackground", Section="topBackground", Element="childBackground",
         HoveredElement="hoveredElement", Border="outerBorder", Inline="mainBorder", Text="text", TextInactive="inactiveText", Risky="risky"}
     return setThemeNative(self, {[aliases[key] or key] = color})
 end
-Library._initNative = newNative
-function Library.new(options, name)
-    local instance = newNative(options, name)
-    instance.Flags = instance.Flags or {}
-    instance.NotificationsDisabled = false
-    return instance
-end
-Library.Create = Library.new
+Library.Create, Library.new = Fragment.new, Fragment.new
+Library.Exit = Fragment.Destroy
 function Library.CreateWindow(self, spec, ...)
     if type(spec) == "table" and spec.Subtitle and not spec.Suffix then spec.Suffix = spec.Subtitle end
-    local window = Fragment.CreateWindow(self, spec, ...)
+    local window = createWindowNative(self, spec, ...)
     self.MainWindow = window
     window.Tab = function(w, tabSpec)
         local tab = w:AddTab(type(tabSpec) == "table" and tabSpec.Title or tabSpec)
@@ -2575,27 +2650,20 @@ function Library.CreateWindow(self, spec, ...)
         end
         return tab
     end
-    window.SelectTab = function(w, tab) return type(tab)=="table" and tab:Select() or w:SelectTab(tab) end
+    window.SelectTab = function(w, tab) return type(tab) == "table" and tab:Select() or selectTabNative(w, tab) end
     window.Toggle = function(w, visible) self:SetVisible(visible == nil and not self.Visible or visible); return w end
-    window.SetBackground = function(_, url, alpha) return Fragment.SetBackground(self, url, alpha) end
     return window
 end
 Library.Window = Window
-Library.Exit = Fragment.Destroy
-Library.Create = Fragment.new
-Library.new = Fragment.new
-Library.CreateWindow = Library.CreateWindow
 Library.Container, Library.Tab, Library.Control, Library.Bind = Container, Tab, Control, Bind
 
 Fragment.Container, Fragment.Window, Fragment.Tab, Fragment.Control, Fragment.Bind = Container, Window, Tab, Control, Bind
--- Executors may give their chunk a dummy ModuleScript; that is still direct
--- execution. A normal Studio ModuleScript has no executor getgenv function.
+
 local isModule = typeof(script) == "Instance" and script:IsA("ModuleScript") and type(getgenv) ~= "function"
 if not isModule and environment.FragmentNoAutoLoad ~= true then
     local previous = environment.FragmentRemake
     if type(previous) == "table" and type(previous.Destroy) == "function" then previous:Destroy() end
     local demo = Fragment.Demo(environment.FragmentOptions)
     environment.FragmentRemake, environment.FragmentLibrary = demo, Fragment
-    print("[fragment_remake] Full UI loaded | Insert: show/hide | " .. demo.FontStatus)
 end
 return Fragment
