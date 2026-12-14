@@ -1353,7 +1353,7 @@ function Container:Destroy() self.Instance:Destroy() end
 
 function Window:_content()
     if not self.ContentContainer then
-        local holder = frame(self.Pages, "Content", UDim2.new(1, -22, 1, -52), UDim2.fromOffset(11, 9), nil, 3)
+        local holder = frame(self.Pages, "Content", UDim2.fromScale(1, 1), UDim2.new(), nil, 3)
         self.ContentContainer = newContainer(self.App, holder, "Widgets", Vector2.new(10, 8), {Scroll = true, ScrollBar = true})
         self.Content = self.ContentContainer.Content
     end
@@ -1391,6 +1391,7 @@ function Fragment:CreateWindow(options, size, position)
         ScrollBarThickness = 2, ScrollBarImageColor3 = self.Theme.accent, ZIndex = 4}, tabs)
     local body = self:_panel(group, "MainContent", UDim2.new(1, -18, 1, -62), UDim2.fromOffset(9, 51), {RemoveTopBorder = true})
     local pages = frame(body, "Pages", nil, nil, nil, 3)
+    pages.ClipsDescendants = true
     local footer = self:_panel(body, "Footer", UDim2.new(1, -22, 0, 28), UDim2.new(0, 11, 1, -37), {Invert = true, ZIndex = 4})
     local welcome = self:_label(footer, "Welcome", "welcome back, ", UDim2.fromOffset(200, 26), UDim2.fromOffset(10, -1))
     local user = self:_label(footer, "User", options.Username or "kito", UDim2.fromOffset(150, 26), UDim2.fromOffset(10 + self:_measure("welcome back, "), -1), {Bold = true})
@@ -1429,10 +1430,16 @@ function Window:_layout()
     local gridWidth, gridHeight = width - 22, height - 52
     local column, row = math.max(150, (gridWidth - 8) / 2), math.max(140, (gridHeight - 8) / 2)
     self.PanelSize, self.GridSize = Vector2.new(column, row), Vector2.new(column * 2 + 8, row * 2 + 8)
+    self.Pages.Position, self.Pages.Size = UDim2.fromOffset(11, 9), UDim2.fromOffset(gridWidth, gridHeight)
     for _, tab in ipairs(self.Tabs) do
+        local rows = 0
         for _, panel in ipairs(tab.Panels) do
             panel.Instance.Size = UDim2.fromOffset(column, row)
-            panel.Instance.Position = UDim2.fromOffset(11 + (panel.Column - 1) * (column + 8), 9 + (panel.Row - 1) * (row + 8))
+            panel.Instance.Position = UDim2.fromOffset((panel.Column - 1) * (column + 8), (panel.Row - 1) * (row + 8))
+            rows = math.max(rows, panel.Row or 1)
+        end
+        if tab.Instance:IsA("ScrollingFrame") then
+            tab.Instance.CanvasSize = UDim2.fromOffset(0, rows > 0 and rows * (row + 8) - 8 or 0)
         end
     end
     self.Footer.Position, self.Footer.Size = UDim2.fromOffset(11, 8 + self.GridSize.Y + 7), UDim2.fromOffset(gridWidth, 28)
@@ -1453,7 +1460,11 @@ function Window:AddTab(name)
     local button = make("TextButton", {Name = name, Size = UDim2.fromOffset(width, 20), Position = UDim2.fromOffset(self._tabX, 2),
         Text = name, TextSize = 16, FontFace = app.FontRegular, TextColor3 = app.Theme.text,
         BackgroundTransparency = 1, AutoButtonColor = false, ZIndex = 4}, self.TabBar)
-    local page = frame(self.Pages, name, nil, nil, nil, 2)
+    local page = make("ScrollingFrame", {Name = name, BackgroundTransparency = 1, BorderSizePixel = 0,
+        Size = UDim2.fromScale(1, 1), CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.None,
+        ScrollingDirection = Enum.ScrollingDirection.Y, ScrollingEnabled = true,
+        ScrollBarThickness = 3, ScrollBarImageTransparency = 0, ScrollBarImageColor3 = app.Theme.mainBorder,
+        ClipsDescendants = true, ZIndex = 2}, self.Pages)
     page.Visible = false
     local tab = setmetatable({Name = name, App = app, Window = self, Instance = page, Button = button, Panels = {}}, Tab)
     self._tabX = self._tabX + width + 3
