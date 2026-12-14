@@ -52,8 +52,10 @@ local function make(class, props, parent)
         if key ~= "Parent" then object[key] = value end
     end
     if object:IsA("ScrollingFrame") then
-        object.ScrollBarThickness, object.ScrollBarImageTransparency = 0, 1
-        object.ScrollingDirection, object.ScrollingEnabled = Enum.ScrollingDirection.Y, true
+        object.ScrollBarThickness = props and props.ScrollBarThickness or 0
+        object.ScrollBarImageTransparency = props and props.ScrollBarImageTransparency or 1
+        object.ScrollingDirection = props and props.ScrollingDirection or Enum.ScrollingDirection.Y
+        object.ScrollingEnabled = props == nil or props.ScrollingEnabled ~= false
         object.ElasticBehavior = Enum.ElasticBehavior.WhenScrollable
     end
     object.Parent = parent or (props and props.Parent)
@@ -1383,6 +1385,10 @@ function Fragment:CreateWindow(options, size, position)
         Size = UDim2.new(1, 0, 0, 26), Modal = self.Visible, ZIndex = 4}, group)
     window.Header = header
     local tabs = self:_panel(group, "TabBar", UDim2.new(1, -18, 0, 24), UDim2.fromOffset(9, 27))
+    local tabScroll = make("ScrollingFrame", {Name = "TabScroll", BackgroundTransparency = 1, BorderSizePixel = 0,
+        Size = UDim2.new(1, -4, 1, -2), Position = UDim2.fromOffset(2, 1),
+        CanvasSize = UDim2.fromOffset(0, 0), ScrollingDirection = Enum.ScrollingDirection.X,
+        ScrollBarThickness = 2, ScrollBarImageColor3 = self.Theme.accent, ZIndex = 4}, tabs)
     local body = self:_panel(group, "MainContent", UDim2.new(1, -18, 1, -62), UDim2.fromOffset(9, 51), {RemoveTopBorder = true})
     local pages = frame(body, "Pages", nil, nil, nil, 3)
     local footer = self:_panel(body, "Footer", UDim2.new(1, -22, 0, 28), UDim2.new(0, 11, 1, -37), {Invert = true, ZIndex = 4})
@@ -1395,7 +1401,7 @@ function Fragment:CreateWindow(options, size, position)
     local openBracket = self:_label(right, "Open", "[ ", UDim2.fromScale(1, 1))
     local gameLabel = self:_label(right, "Name", gameName, UDim2.fromOffset(gameWidth, 26), UDim2.fromOffset(self:_measure("[ "), 0), {Bold = true})
     local closeBracket = self:_label(right, "Close", " ]", UDim2.fromOffset(30, 26), UDim2.fromOffset(self:_measure("[ ") + gameWidth, 0))
-    window.TabBar, window.Body, window.Pages, window.Footer, window._tabX = tabs, body, pages, footer, 6
+    window.TabBar, window.TabScroll, window.Body, window.Pages, window.Footer, window._tabX = tabScroll, tabScroll, body, pages, footer, 6
     self:_theme(group, function(t)
         title.TextColor3, suffix.TextColor3 = t.accent, t.text
         welcome.TextColor3, user.TextColor3 = t.text, t.accent
@@ -1451,6 +1457,7 @@ function Window:AddTab(name)
     page.Visible = false
     local tab = setmetatable({Name = name, App = app, Window = self, Instance = page, Button = button, Panels = {}}, Tab)
     self._tabX = self._tabX + width + 3
+    self.TabScroll.CanvasSize = UDim2.fromOffset(self._tabX + 4, 0)
     self.Tabs[#self.Tabs + 1] = tab
     app:_connect(button.Activated, function() tab:Select() end)
     app:_theme(button, function(t)
